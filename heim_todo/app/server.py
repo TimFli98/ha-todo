@@ -163,6 +163,73 @@ def check_fields(conn, me, data, current=None):
     return out
 
 
+def done_fields(conn, row, data, actor, fields):
+    """Setzt done_at/done_by in fields; legt bei Wiederholung die nächste Aufgabe an."""
+    if "done" not in data:
+        return None
+    created = None
+    if data["done"] and not row["done_at"]:
+        fields["done_at"], fields["done_by"] = now_iso(), actor
+        if row["repeat"]:
+            cur = conn.execute(
+                "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    row["title"], row["notes"], row["area"], row["owner"],
+                    next_due(row["due"], row["repeat"]), row["repeat"], row["source"], now_iso(), actor,
+                ),
+            )
+            created = cur.lastrowid
+    elif not data["done"]:
+        fields["done_at"], fields["done_by"] = None, None
+    return created
+
+
+def save_fields(conn, row, fields):
+    if fields:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        conn.execute(f"UPDATE tasks SET {sets} WHERE id = ?", list(fields.values()) + [row["id"]])
+
+
+def parse_list_key(conn, key):
+    """'haushalt' → (haushalt, None); 'privat:<id>' → (privat, <id>)."""
+    area, _, owner = key.partition(":")
+    if area not in AREAS:
+        raise ApiError(400, "Unbekannte Liste")
+    if area == "haushalt":
+        return area, None
+    if not owner or owner not in known_user_ids(conn):
+        raise ApiError(400, "Unbekannte Liste")
+    return area, owner
+
+
+WEEKDAYS_DE = ["montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag"]
+
+
+def split_due_words(title):
+    """Erkennt Datumswörter am Satzende: heute, morgen, übermorgen, (am) <Wochentag>."""
+    words = title.split()
+    if not words:
+        return title, None
+    last = words[-1].lower().strip(".,!")
+    due = None
+    if last == "heute":
+        due = today().isoformat()
+    elif last == "morgen":
+        due = (today() + dt.timedelta(days=1)).isoformat()
+    elif last in ("übermorgen", "uebermorgen"):
+        due = (today() + dt.timedelta(days=2)).isoformat()
+    elif last in WEEKDAYS_DE:
+        diff = (WEEKDAYS_DE.index(last) - today().weekday()) % 7 or 7
+        due = (today() + dt.timedelta(days=diff)).isoformat()
+    if not due:
+        return title, None
+    words = words[:-1]
+    if words and words[-1].lower() in ("am", "bis"):
+        words = words[:-1]
+    return " ".join(words).strip(), due
+
+
 # ---------------------------------------------------------------- Handler
 
 
@@ -327,55 +394,105 @@ class Handler(BaseHTTPRequestHandler):
 
     def update(self, conn, me, row, data):
         fields = check_fields(conn, me, data, current=row)
-        created = None
-        if "done" in data:
-            if data["done"] and not row["done_at"]:
-                fields["done_at"], fields["done_by"] = now_iso(), me
-                if row["repeat"]:
-                    cur = conn.execute(
-                        "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, created_at, created_by) "
-                        "VALUES (?,?,?,?,?,?,?,?,?)",
-                        (
-                            row["title"], row["notes"], row["area"], row["owner"],
-                            next_due(row["due"], row["repeat"]), row["repeat"], row["source"], now_iso(), me,
-                        ),
-                    )
-                    created = cur.lastrowid
-            elif not data["done"]:
-                fields["done_at"], fields["done_by"] = None, None
-        sets = ", ".join(f"{k} = ?" for k in fields)
-        conn.execute(f"UPDATE tasks SET {sets} WHERE id = ?", list(fields.values()) + [row["id"]])
+        created = done_fields(conn, row, data, me, fields)
+        save_fields(conn, row, fields)
         new = conn.execute("SELECT * FROM tasks WHERE id = ?", (row["id"],)).fetchone()
         return self.send_json(200, {"task": task_dict(new), "created": created})
 
-    # --- Hook-API für Automatisierungen
+    # --- Hook-API für Automatisierungen und die Home-Assistant-Integration
 
     def hook(self, conn, method, path, query):
+        if method == "GET" and path == "/api/hook/lists":
+            users = [
+                {"id": r["id"], "name": r["display_name"]}
+                for r in conn.execute("SELECT * FROM users ORDER BY display_name")
+            ]
+            lists = [{"key": "haushalt", "name": "Haushalt"}]
+            for u in users:
+                lists.append({"key": f"privat:{u['id']}", "name": f"Privat {u['name']}"})
+                lists.append({"key": f"arbeit:{u['id']}", "name": f"Arbeit {u['name']}"})
+            return self.send_json(200, {"users": users, "lists": lists})
+
+        if method == "GET" and path == "/api/hook/items":
+            # ?lists=haushalt,privat:<id>  → offene und in den letzten 7 Tagen erledigte Aufgaben
+            keys = [k for k in (query.get("lists", [""])[0]).split(",") if k]
+            since = (today() - dt.timedelta(days=7)).isoformat()
+            out = {}
+            for key in keys:
+                area, owner = parse_list_key(conn, key)
+                sql = "SELECT * FROM tasks WHERE area = ? AND (done_at IS NULL OR done_at >= ?)"
+                args = [area, since]
+                if owner:
+                    sql += " AND owner = ?"
+                    args.append(owner)
+                rows = conn.execute(sql + " ORDER BY due IS NULL, due, id", args).fetchall()
+                out[key] = [task_dict(r) for r in rows]
+            return self.send_json(200, {"today": today().isoformat(), "lists": out})
+
+        m = re.fullmatch(r"/api/hook/tasks/(\d+)", path)
+        if m and method in ("PATCH", "DELETE"):
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (int(m.group(1)),)).fetchone()
+            if not row:
+                raise ApiError(404, "Aufgabe nicht gefunden")
+            if method == "DELETE":
+                conn.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
+                return self.send_json(200, {"ok": True})
+            data = self.read_json()
+            fields = {}
+            if "title" in data:
+                title = str(data["title"]).strip()[:300]
+                if not title:
+                    raise ApiError(400, "Titel fehlt")
+                fields["title"] = title
+            if "notes" in data:
+                fields["notes"] = str(data["notes"] or "")[:4000]
+            if "due" in data:
+                try:
+                    fields["due"] = parse_due(data["due"])
+                except ValueError:
+                    raise ApiError(400, "Ungültiges Datum")
+            created = done_fields(conn, row, data, "automation", fields)
+            save_fields(conn, row, fields)
+            new = conn.execute("SELECT * FROM tasks WHERE id = ?", (row["id"],)).fetchone()
+            return self.send_json(200, {"task": task_dict(new), "created": created})
+
         if method == "POST" and path == "/api/hook/tasks":
             data = self.read_json()
-            owner_name = str(data.get("owner", ALL)).lower()
-            if owner_name == ALL:
-                owner = ALL
+            if data.get("list"):
+                area, owner = parse_list_key(conn, str(data["list"]))
+                owner = owner or ALL
             else:
-                r = conn.execute(
-                    "SELECT id FROM users WHERE lower(username) = ? OR lower(display_name) = ?",
-                    (owner_name, owner_name),
-                ).fetchone()
-                if not r:
-                    raise ApiError(400, "Person unbekannt (muss die App einmal geöffnet haben)")
-                owner = r["id"]
-            area = data.get("area", "haushalt")
+                owner_name = str(data.get("owner", ALL)).lower()
+                if owner_name == ALL:
+                    owner = ALL
+                else:
+                    r = conn.execute(
+                        "SELECT id FROM users WHERE lower(username) = ? OR lower(display_name) = ?",
+                        (owner_name, owner_name),
+                    ).fetchone()
+                    if not r:
+                        raise ApiError(400, "Person unbekannt (muss die App einmal geöffnet haben)")
+                    owner = r["id"]
+                area = data.get("area", "haushalt")
             if area not in AREAS:
                 raise ApiError(400, "Unbekannter Bereich")
             if area != "haushalt" and owner == ALL:
                 raise ApiError(400, "Privat und Arbeit brauchen eine Person")
             title = str(data.get("title", "")).strip()[:300]
+            due_value = data.get("due")
+            if data.get("parse") and not due_value:
+                # Sprachbefehl: "Fenster putzen morgen" → Titel + Fälligkeit
+                title, due_value = split_due_words(title)
             if not title:
                 raise ApiError(400, "Titel fehlt")
             try:
-                due = parse_due(data.get("due", "today"))
+                due = parse_due(due_value or "today")
             except ValueError:
                 raise ApiError(400, "Ungültiges Datum")
+            if "notes" in data:
+                notes = str(data["notes"] or "")[:4000]
+            else:
+                notes = ""
             source = str(data.get("source", ""))[:60]
             # Gleiche offene Aufgabe nicht doppelt anlegen (Automatisierung läuft zweimal)
             dup = conn.execute(
@@ -386,9 +503,9 @@ class Handler(BaseHTTPRequestHandler):
             if dup:
                 return self.send_json(200, {"id": dup["id"], "created": False})
             cur = conn.execute(
-                "INSERT INTO tasks (title, area, owner, due, source, created_at, created_by) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (title, area, owner, due, source, now_iso(), "automation"),
+                "INSERT INTO tasks (title, notes, area, owner, due, source, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (title, notes, area, owner, due, source, now_iso(), "automation"),
             )
             return self.send_json(201, {"id": cur.lastrowid, "created": True})
 

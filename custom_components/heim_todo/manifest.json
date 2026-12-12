@@ -1,0 +1,12 @@
+{
+  "domain": "heim_todo",
+  "name": "Heim-To-do",
+  "codeowners": ["@TimFli98"],
+  "config_flow": true,
+  "documentation": "https://github.com/TimFli98/ha-todo",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/TimFli98/ha-todo/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

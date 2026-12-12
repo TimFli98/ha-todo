@@ -1,4 +1,4 @@
-# Heim-To-do – Home-Assistant-Add-on (Grundgerüst v0.1)
+# Heim-To-do – Home-Assistant-Add-on und Integration (v0.2)
 
 Gemeinsame To-do-Listen für Tim und Jana mit einer Heute-Ansicht als Startseite.
 Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (Ingress).
@@ -17,18 +17,80 @@ Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (In
 - **Abhaken, auf morgen schieben, bearbeiten, löschen**. Wiederkehrende Aufgaben legen beim Abhaken die nächste an.
 - **Hell und dunkel** folgt dem Gerät. Abgleich zwischen Geräten alle 30 Sekunden und beim Zurückwechseln in die App.
 - **Hook-API** für Automatisierungen (Müllkalender, Push-Nachrichten).
+- **Integration für Home Assistant**: Listen als To-do-Entitäten, dadurch Sprachsteuerung mit Assist und Siri.
 - Daten in SQLite unter `/data`, also automatisch in jedem Home-Assistant-Backup.
 
 ## Installation (lokales Add-on)
 
-1. In Home Assistant das Add-on „Samba share“ oder „Studio Code Server“ nutzen und den Ordner `heim_todo` nach `/addons/heim_todo` kopieren.
-2. *Einstellungen → Add-ons → Add-on-Store → ⋮ → Nach Updates suchen*. Unter „Lokale Add-ons“ erscheint **Heim-To-do**.
-3. Installieren, im Reiter *Konfiguration* ein langes zufälliges `api_token` setzen (nur für Automatisierungen nötig), starten.
-4. *In Seitenleiste anzeigen* einschalten. Tim und Jana öffnen die App je einmal, danach kennt sie beide Personen.
+1. Im Add-on-Store unter *⋮ → Repositories* die URL `https://github.com/TimFli98/ha-todo` eintragen.
+2. **Heim-To-do** installieren und starten, *In Seitenleiste anzeigen* einschalten.
+3. Tim und Jana öffnen die App je einmal, danach kennt sie beide Personen.
+4. Optional im Reiter *Konfiguration* ein eigenes `api_token` setzen. Ohne eigenes Token erzeugt das Add-on einmalig eines und schreibt es ins *Protokoll*.
 
-Alternativ direkt aus GitHub: im Add-on-Store unter *⋮ → Repositories* die URL `https://github.com/TimFli98/ha-todo` eintragen. Updates kommen dann, sobald `version` in `config.yaml` hochgezählt und gepusht ist.
+Updates: `version` in `heim_todo/config.yaml` hochzählen und pushen, Home Assistant bietet das Update dann an.
 
 Voraussetzung: Home Assistant OS oder Supervised (nur dort gibt es Add-ons) und eine aktuelle Version, die bei Ingress die angemeldete Person mitschickt.
+
+## Integration: Listen in Home Assistant, Assist und Siri
+
+Die Integration im Ordner `custom_components/heim_todo` meldet ausgewählte Listen als To-do-Entitäten an
+(z. B. `todo.haushalt`). Damit erscheinen sie in Home Assistants To-do-Seite und auf Dashboards,
+und Assist, Siri und Automatisierungen können Aufgaben anlegen und abhaken.
+
+### Installieren
+
+**Mit HACS:** HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/TimFli98/ha-todo`, Typ *Integration* → **Heim-To-do** herunterladen → Home Assistant neu starten.
+
+**Ohne HACS:** den Ordner `custom_components/heim_todo` nach `/config/custom_components/heim_todo` kopieren (z. B. mit dem Add-on „Studio Code Server“ oder „Samba share“) → Home Assistant neu starten.
+
+### Einrichten
+
+1. Add-on-Seite von Heim-To-do öffnen und den **Hostnamen** notieren (Reiter *Info*, z. B. `a1b2c3d4-heim-todo`).
+2. Das **Token** holen: entweder dein `api_token` aus der Add-on-Konfiguration oder das automatisch erzeugte aus dem Reiter *Protokoll*.
+3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Heim-To-do*.
+   Adresse: `http://<Hostname>:8099`, dazu das Token.
+4. Standardmäßig erscheint nur die Liste **Haushalt**. Unter *Konfigurieren* lassen sich weitere Listen wählen
+   (Privat Tim, Arbeit Jana …). **Achtung:** Entitäten kann jede Person mit Home-Assistant-Zugang sehen.
+   Die strikte Trennung gilt nur in der App selbst.
+
+Änderungen in der App erscheinen in Home Assistant spätestens nach 30 Sekunden.
+
+### Assist
+
+1. *Einstellungen → Sprachassistenten → Entitäten freigeben*: prüfen, dass `todo.haushalt` für Assist freigegeben ist.
+2. Assist öffnen (Taste `a` im Browser, Sprechblase im Dashboard oder in der App) und sagen oder tippen:
+   - „Füge Fenster putzen zu Haushalt hinzu“
+   - „Füge Milch zur Liste Haushalt hinzu“
+3. Ein Datumswort am Ende wird erkannt: „Füge Fenster putzen morgen zu Haushalt hinzu“ → fällig morgen.
+   Erkannt werden *heute, morgen, übermorgen* und Wochentage („am Freitag“). Ohne Datumswort ist die Aufgabe heute fällig.
+
+Am iPhone braucht Assist keine Spracherkennung in Home Assistant: In der App unter Assist → Zahnrad
+**Geräteinternes STT** und **Geräteinternes TTS** einschalten.
+
+### Siri
+
+Siri spricht Home Assistant über die Kurzbefehle-App an. Die Spracherkennung macht dabei das iPhone selbst.
+
+**Kurzbefehl „Aufgabe“ (empfohlen, legt direkt in Haushalt an):**
+
+1. Kurzbefehle-App → **+** → Aktion **Text diktieren** (Sprache: Deutsch).
+2. Aktion **Aktion ausführen** („Perform action“) von Home Assistant hinzufügen:
+   - Aktion: `todo.add_item`
+   - Daten (JSON), dabei für `Diktierter Text` die Variable einsetzen:
+     ```json
+     {"entity_id": "todo.haushalt", "item": "Diktierter Text"}
+     ```
+3. Optional Aktion **Sprechen**: „Erledigt“.
+4. Den Kurzbefehl **Aufgabe** nennen.
+
+Danach: *„Hey Siri, Aufgabe“* → Siri fragt nach dem Text → *„Fenster putzen morgen“*.
+Für eine zweite Liste einen weiteren Kurzbefehl anlegen, z. B. „Privat-Aufgabe“ mit `todo.privat_tim`.
+
+**Variante über Assist (alle Assist-Befehle per Siri):**
+Kurzbefehl mit **Text diktieren** → **Assist-Eingabeaufforderung** („Assist prompt“) mit dem diktierten Text → **Sprechen** mit der Antwort.
+Dann gehen auch Sätze wie „Füge Milch zu Haushalt hinzu“ oder „Schalte das Licht aus“.
+
+Die Namen der Kurzbefehl-Aktionen können je nach App-Version und Sprache leicht abweichen.
 
 ## Automatisierungen
 
@@ -119,6 +181,8 @@ Dann `http://localhost:8099` und `http://localhost:8100` im Browser öffnen. `DE
 ## Aufbau
 
 ```
+custom_components/heim_todo/   Integration für Home Assistant (To-do-Entitäten)
+hacs.json                       damit HACS die Integration findet
 heim_todo/
   config.yaml      Add-on-Beschreibung (Ingress, Seitenleiste, Option api_token)
   build.yaml       Basis-Images je Architektur
@@ -139,10 +203,13 @@ heim_todo/
 | DELETE | `api/tasks/<id>` | löschen |
 | POST | `api/hook/tasks` | Aufgabe aus einer Automatisierung (Token) |
 | GET | `api/hook/summary?user=` | offene Aufgaben einer Person für heute (Token) |
+| GET | `api/hook/lists` | Personen und Listen-Schlüssel (Token) |
+| GET | `api/hook/items?lists=haushalt,privat:<id>` | Aufgaben je Liste (Token) |
+| PATCH / DELETE | `api/hook/tasks/<id>` | ändern, abhaken, löschen (Token) |
 
 ## Nächste Schritte
 
-- Kleine Custom-Integration, die jede Liste als To-do-Entität in Home Assistant zeigt (dann auch Sprachassistent und Dashboard-Karten).
+- Alexa-Skill für freie Sprachbefehle über einen Home-Assistant-Webhook.
 - Push mit „Erledigt“-Knopf direkt in der Benachrichtigung.
 - Automatischer Kontextwechsel nach Uhrzeit oder Gerät.
 - Wischgesten, Wochenrückblick, Import aus Microsoft To Do oder Trello.

@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heim-To-do verbinden",
+        "description": "Adresse des Add-ons (Hostname von der Infoseite des Add-ons, Port 8099) und das API-Token aus der Add-on-Konfiguration oder dem Add-on-Protokoll.",
+        "data": {
+          "url": "Adresse, z. B. http://abcd1234-heim-todo:8099",
+          "token": "API-Token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Token erneuern",
+        "description": "Das Add-on hat das Token abgelehnt. Bitte das aktuelle API-Token eingeben.",
+        "data": {
+          "token": "API-Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Add-on nicht erreichbar. Läuft es, und stimmen Hostname und Port?",
+      "invalid_auth": "Token falsch."
+    },
+    "abort": {
+      "already_configured": "Dieses Add-on ist schon eingerichtet.",
+      "reauth_successful": "Token aktualisiert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Listen in Home Assistant",
+        "description": "Welche Listen als To-do-Entität erscheinen. Achtung: Entitäten kann jede Person mit Home-Assistant-Zugang sehen. Private und Arbeitslisten nur auswählen, wenn das für euch passt.",
+        "data": {
+          "lists": "Listen"
+        }
+      }
+    },
+    "abort": {
+      "cannot_connect": "Add-on nicht erreichbar."
+    }
+  }
+}
