@@ -29,6 +29,7 @@ DEV_USER = os.environ.get("DEV_USER", "")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ha  # noqa: E402
 import reminders  # noqa: E402
+import integration_setup  # noqa: E402
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
@@ -394,6 +395,10 @@ class Handler(BaseHTTPRequestHandler):
             ]
             return self.send_json(200, {"id": me, "name": user["display_name"], "users": users})
 
+        if path.startswith("/api/integration"):
+            conn.commit()
+            return self.integration_api(method, path)
+
         if path.startswith("/api/reminders"):
             conn.commit()  # Schreibsperre freigeben, die Erinnerungen nutzen eine eigene Verbindung
             return self.reminder_api(user, method, path)
@@ -433,6 +438,22 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
                 return self.send_json(200, {"ok": True})
 
+        raise ApiError(404, "Unbekannter Pfad")
+
+    def integration_api(self, method, path):
+        try:
+            if method == "GET" and path == "/api/integration":
+                return self.send_json(200, integration_setup.status())
+            if method == "POST" and path == "/api/integration/install":
+                return self.send_json(200, integration_setup.install())
+            if method == "POST" and path == "/api/integration/restart":
+                return self.send_json(200, integration_setup.restart())
+            if method == "POST" and path == "/api/integration/connect":
+                return self.send_json(200, integration_setup.connect(API_TOKEN))
+        except integration_setup.SetupError as err:
+            raise ApiError(400, str(err))
+        except OSError as err:
+            raise ApiError(500, f"Dateifehler: {err}")
         raise ApiError(404, "Unbekannter Pfad")
 
     def reminder_api(self, user, method, path):

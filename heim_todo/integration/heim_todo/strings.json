@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Heim-To-do",
+        "description": "Add-on address (hostname from the add-on info page, port 8099) and the API token from the add-on configuration or log.",
+        "data": {
+          "url": "Address, e.g. http://abcd1234-heim-todo:8099",
+          "token": "API token"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Renew token",
+        "description": "The add-on rejected the token. Enter the current API token.",
+        "data": {
+          "token": "API token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the add-on.",
+      "invalid_auth": "Invalid token."
+    },
+    "abort": {
+      "already_configured": "Already configured.",
+      "reauth_successful": "Token updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lists in Home Assistant",
+        "description": "Which lists appear as to-do entities. Everyone with Home Assistant access can see entities.",
+        "data": {
+          "lists": "Lists"
+        }
+      }
+    },
+    "abort": {
+      "cannot_connect": "Cannot reach the add-on."
+    }
+  }
+}

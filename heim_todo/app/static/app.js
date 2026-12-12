@@ -858,8 +858,70 @@
     }
 
     let info = null;
+    let integ = null;
+    let integBusy = false;
+    let integMsg = null;
+
+    async function integAction(kind) {
+      integBusy = true; integMsg = null; render();
+      try {
+        const r = await api("integration/" + kind, { method: "POST" });
+        if (kind === "restart") {
+          integMsg = "Home Assistant startet neu. Das dauert etwa eine Minute, danach hier auf „Verbinden“ tippen.";
+          integ = { ...integ, restart_needed: false, restarting: true };
+        } else {
+          integ = r;
+          if (kind === "install") integMsg = "Kopiert. Jetzt Home Assistant neu starten, damit es die Integration lädt.";
+          if (kind === "connect") integMsg = "Verbunden. Die Liste „Haushalt“ steht jetzt in Home Assistant bereit.";
+        }
+      } catch (e) {
+        integMsg = e.message;
+      }
+      integBusy = false;
+      render();
+    }
+
+    function integrationSection() {
+      if (!integ) return null;
+      const btn = (label, kind, primary) => el("button", {
+        type: "button", class: primary ? "primary-sm" : "secondary", disabled: integBusy, onclick: () => integAction(kind),
+      }, label);
+      let state, actions = [];
+      if (!integ.config_access) {
+        state = "Das Add-on hat noch keinen Zugriff auf den Home-Assistant-Ordner. Bitte auf Version 0.5.0 aktualisieren und das Add-on neu starten.";
+      } else if (!integ.installed) {
+        state = "Nicht installiert. Damit erscheinen eure Listen in Home Assistant, im iPhone-Widget, bei Assist und Siri.";
+        actions = [btn("Integration installieren", "install", true)];
+      } else if (integ.restart_needed) {
+        state = "Installiert (" + integ.installed + "). Home Assistant muss einmal neu starten.";
+        actions = [btn("Home Assistant neu starten", "restart", true)];
+      } else if (integ.installed !== integ.bundled) {
+        state = "Update verfügbar: " + integ.installed + " → " + integ.bundled + ".";
+        actions = [btn("Aktualisieren", "install", true)];
+      } else if (!integ.connected) {
+        state = "Installiert, aber noch nicht eingerichtet.";
+        actions = [btn("Verbinden", "connect", true), btn("Neu starten", "restart")];
+      } else {
+        state = integ.entry_state && integ.entry_state !== "loaded"
+          ? "Verbunden, Status: " + integ.entry_state + ". Ein Neustart von Home Assistant hilft meist."
+          : "Verbunden (" + integ.installed + "). Weitere Listen wählst du in Home Assistant unter Geräte & Dienste → Heim-To-do → Konfigurieren.";
+        if (integ.entry_state && integ.entry_state !== "loaded") actions = [btn("Neu starten", "restart")];
+      }
+      return el("div", null,
+        el("h3", null, "Home-Assistant-Integration"),
+        el("div", { class: "group integ" },
+          el("p", { class: "integ-state" + (integ.connected && (!integ.entry_state || integ.entry_state === "loaded") ? " ok" : "") }, state),
+          integMsg ? el("p", { class: "hint" }, integMsg) : null,
+          integ.error ? el("p", { class: "hint warn" }, integ.error) : null,
+          actions.length ? el("div", { class: "integ-actions" }, actions) : null));
+    }
 
     function render() {
+      if (!settings) {
+        body.replaceChildren(...[integrationSection(), el("p", { class: "hint warn" },
+          "Erinnerungen brauchen Zugriff auf Home Assistant. Aktualisiere das Add-on und starte es neu.")].filter(Boolean));
+        return;
+      }
       const hasPhone = settings.phones.length > 0, hasSpeaker = settings.speakers.length > 0;
       const channels = (cfg) => el("div", { class: "pills" },
         pick("Handy", () => cfg.phone, (v) => { cfg.phone = v; }),
@@ -871,8 +933,12 @@
       const missing = !hasPhone && !hasSpeaker
         ? el("p", { class: "hint warn" }, "Wähle oben mindestens ein Handy oder eine Alexa, sonst kommt nichts an.") : null;
 
+      const integNode = integrationSection();
+      const integFirst = integ && !integ.connected;
       body.replaceChildren(...[
+        integFirst ? integNode : null,
         info.error ? el("p", { class: "hint warn" }, info.error) : null,
+        el("h2", { class: "sheet-sec" }, "Erinnerungen"),
         el("h3", null, "Wohin"),
         el("p", { class: "label" }, "Handy (Home-Assistant-App)"),
         targetList(info.phones, "phones", "Kein Handy gefunden. Installiere die Home-Assistant-App und melde dich dort an."),
@@ -900,7 +966,8 @@
 
         el("div", { class: "sheet-foot" },
           el("button", { type: "button", class: "secondary", disabled: !hasPhone && !hasSpeaker, onclick: test }, "Test senden"),
-          el("span", { class: "hint" }, "Gilt nur für dich. Jana stellt ihre eigenen Erinnerungen ein.")),
+          el("span", { class: "hint" }, "Erinnerungen gelten nur für dich. Jana stellt ihre eigenen ein.")),
+        integFirst ? null : integNode,
       ].filter(Boolean));
     }
 
@@ -919,18 +986,15 @@
       status.textContent = "";
       body.replaceChildren(el("p", { class: "hint" }, "Lade …"));
       dialog.showModal();
+      integMsg = null;
+      settings = null;
       try {
-        info = await api("reminders");
+        [info, integ] = await Promise.all([api("reminders"), api("integration").catch(() => null)]);
       } catch (e) {
         body.replaceChildren(el("p", { class: "hint warn" }, e.message));
         return;
       }
-      if (!info.available) {
-        body.replaceChildren(el("p", { class: "hint warn" },
-          "Erinnerungen brauchen Zugriff auf Home Assistant. Aktualisiere das Add-on auf 0.4.0 und starte es neu."));
-        return;
-      }
-      settings = info.settings;
+      if (info.available) settings = info.settings;
       render();
     }
 

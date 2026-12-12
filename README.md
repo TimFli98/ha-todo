@@ -1,4 +1,4 @@
-# Heim-To-do – Home-Assistant-Add-on und Integration (v0.4)
+# Heim-To-do – Home-Assistant-Add-on und Integration (v0.5)
 
 Gemeinsame To-do-Listen für Tim und Jana mit einer Heute-Ansicht als Startseite.
 Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (Ingress).
@@ -36,7 +36,7 @@ Alles reagiert sofort, gespeichert wird im Hintergrund. Klappt das nicht, ersche
 
 ## Erinnerungen aufs Handy und über Alexa
 
-Die Glocke oben rechts in der App öffnet die Einstellungen. Jede Person stellt ihre eigenen ein.
+Das Zahnrad oben rechts in der App öffnet die Einstellungen. Jede Person stellt ihre eigenen ein.
 
 | Erinnerung | Wann | Wohin |
 | --- | --- | --- |
@@ -76,23 +76,30 @@ Die Integration im Ordner `custom_components/heim_todo` meldet ausgewählte List
 (z. B. `todo.haushalt`). Damit erscheinen sie in Home Assistants To-do-Seite und auf Dashboards,
 und Assist, Siri und Automatisierungen können Aufgaben anlegen und abhaken.
 
-### Installieren
+### Installieren und verbinden (ohne HACS, ohne Terminal)
 
-**Mit HACS:** HACS → ⋮ → *Benutzerdefinierte Repositories* → `https://github.com/TimFli98/ha-todo`, Typ *Integration* → **Heim-To-do** herunterladen → Home Assistant neu starten.
+In der App oben rechts auf das **Zahnrad** tippen, Abschnitt *Home-Assistant-Integration*:
 
-**Ohne HACS:** den Ordner `custom_components/heim_todo` nach `/config/custom_components/heim_todo` kopieren (z. B. mit dem Add-on „Studio Code Server“ oder „Samba share“) → Home Assistant neu starten.
+1. **Integration installieren**: Das Add-on kopiert die Integration nach `/config/custom_components/heim_todo`.
+2. **Home Assistant neu starten**: dauert etwa eine Minute.
+3. Zahnrad wieder öffnen, **Verbinden**: Das Add-on richtet die Integration selbst ein, mit seiner Adresse und seinem Token.
 
-### Einrichten
+Danach gibt es `todo.haushalt`. Weitere Listen (Privat Tim, Arbeit Jana …) wählst du unter
+*Einstellungen → Geräte & Dienste → Heim-To-do → Konfigurieren*.
+**Achtung:** Entitäten kann jede Person mit Home-Assistant-Zugang sehen. Die strikte Trennung gilt nur in der App selbst.
 
-1. Add-on-Seite von Heim-To-do öffnen und den **Hostnamen** notieren (Reiter *Info*, z. B. `a1b2c3d4-heim-todo`).
-2. Das **Token** holen: entweder dein `api_token` aus der Add-on-Konfiguration oder das automatisch erzeugte aus dem Reiter *Protokoll*.
-3. *Einstellungen → Geräte & Dienste → Integration hinzufügen → Heim-To-do*.
-   Adresse: `http://<Hostname>:8099`, dazu das Token.
-4. Standardmäßig erscheint nur die Liste **Haushalt**. Unter *Konfigurieren* lassen sich weitere Listen wählen
-   (Privat Tim, Arbeit Jana …). **Achtung:** Entitäten kann jede Person mit Home-Assistant-Zugang sehen.
-   Die strikte Trennung gilt nur in der App selbst.
+Bringt ein Add-on-Update eine neue Version der Integration mit, zeigt das Zahnrad **Aktualisieren**.
+
+Alternativ geht es auch klassisch: über HACS (benutzerdefiniertes Repository, Typ *Integration*) oder durch Kopieren von
+`custom_components/heim_todo` nach `/config/custom_components/` und manuelles Hinzufügen unter *Geräte & Dienste*
+(Adresse `http://<Hostname des Add-ons>:8099`, Token aus dem Add-on-Protokoll).
 
 Änderungen in der App erscheinen in Home Assistant spätestens nach 30 Sekunden.
+
+### iPhone-Widget
+
+Home-Assistant-App: Homebildschirm lange drücken → *Widget hinzufügen* → **Home Assistant** → **To-do-Liste** → Liste wählen.
+Im Widget lassen sich Einträge abhaken und neue anlegen. Das Widget **Seite öffnen** springt direkt in die App.
 
 ### Assist
 
@@ -221,6 +228,8 @@ Dann `http://localhost:8099` und `http://localhost:8100` im Browser öffnen. `DE
 
 ```
 custom_components/heim_todo/   Integration für Home Assistant (To-do-Entitäten)
+heim_todo/integration/          dieselbe Integration im Add-on, für den Knopf „Integration installieren“
+tools/sync-integration.sh       kopiert custom_components → heim_todo/integration (nach Änderungen ausführen)
 hacs.json                       damit HACS die Integration findet
 heim_todo/
   config.yaml      Add-on-Beschreibung (Ingress, Seitenleiste, Option api_token)

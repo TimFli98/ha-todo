@@ -5,6 +5,7 @@ FROM $BUILD_FROM
 RUN apk add --no-cache python3 tzdata
 
 COPY app /app
+COPY integration /integration
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

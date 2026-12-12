@@ -13,6 +13,7 @@ import socket
 import struct
 import threading
 import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
@@ -45,8 +46,23 @@ def _rest(method, url, body=None, timeout=10):
     return json.loads(raw) if raw else None
 
 
-def core(method, path, body=None):
-    return _rest(method, HA_URL + path, body)
+def core(method, path, body=None, timeout=10):
+    return _rest(method, HA_URL + path, body, timeout)
+
+
+def supervisor(method, path, body=None):
+    return _rest(method, SUPERVISOR_URL + path, body)
+
+
+def error_text(err):
+    """Lesbare Meldung, bei HTTP-Fehlern mit der Antwort von Home Assistant."""
+    if isinstance(err, urllib.error.HTTPError):
+        try:
+            body = json.loads(err.read() or b"{}")
+            return f"HTTP {err.code}: {body.get('message') or body}"
+        except ValueError:
+            return f"HTTP {err.code}"
+    return str(err)
 
 
 # ---------------------------------------------------------------- Ziele
