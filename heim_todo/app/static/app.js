@@ -16,7 +16,9 @@
     expanded: null, // id der Aufgabe, die gerade aufgeklappt bearbeitet wird
     flush: null,    // speichert ausstehende Änderungen der offenen Aufgabe
     justSaved: null,
+    dragging: false,
   };
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---------- kleine Hilfen
 
@@ -178,7 +180,7 @@
     return { node, set, read };
   }
 
-  // ---------- Sichtbarkeit und Gruppen
+  // ---------- Sichtbarkeit, Reihenfolge, Gruppen
 
   function inContext(t) {
     if (state.ctx === "alles") return true;
@@ -186,19 +188,39 @@
     return t.area !== "arbeit";
   }
 
-  function groups() {
+  // Eigene Reihenfolge: sort aus Drag-and-drop, sonst die Reihenfolge des Anlegens
+  function key(t) { return t.sort != null ? t.sort : t.id; }
+  const byKey = (a, b) => key(a) - key(b);
+  const byDueKey = (a, b) => (a.due || "9999").localeCompare(b.due || "9999") || byKey(a, b);
+
+  const SECTIONS = [
+    { id: "today", title: "Heute" },
+    { id: "tomorrow", title: "Morgen", collapsible: true, openByDefault: true },
+    { id: "week", title: "Diese Woche", collapsible: true },
+    { id: "later", title: "Später", collapsible: true },
+  ];
+
+  function sectionOf(t) {
     const today = addDays(0), tomorrow = addDays(1), weekEnd = addDays(7);
+    if (t.due && t.due <= today) return "today";
+    if (t.due === tomorrow) return "tomorrow";
+    if (t.due && t.due <= weekEnd) return "week";
+    return "later";
+  }
+
+  function groups() {
+    const today = addDays(0);
     const list = state.tasks.filter(inContext);
-    const doneToday = (t) => t.done_at && t.done_at.slice(0, 10) === today;
     const open = list.filter((t) => !t.done_at);
-    const byDue = (a, b) => (a.due || "9999").localeCompare(b.due || "9999") || a.id - b.id;
-    return {
-      today: open.filter((t) => t.due && t.due <= today).sort(byDue)
-        .concat(list.filter((t) => doneToday(t) && t.due && t.due <= today)),
-      tomorrow: open.filter((t) => t.due === tomorrow).sort(byDue),
-      week: open.filter((t) => t.due && t.due > tomorrow && t.due <= weekEnd).sort(byDue),
-      later: open.filter((t) => !t.due || t.due > weekEnd).sort(byDue),
-    };
+    const doneToday = list.filter((t) => t.done_at && t.done_at.slice(0, 10) === today && t.due && t.due <= today);
+    const g = { today: [], tomorrow: [], week: [], later: [] };
+    for (const t of open) g[sectionOf(t)].push(t);
+    g.today.sort(byKey);
+    g.tomorrow.sort(byKey);
+    g.week.sort(byDueKey);
+    g.later.sort(byDueKey);
+    g.today = g.today.concat(doneToday.sort(byKey));
+    return g;
   }
 
   // ---------- Darstellung
@@ -211,6 +233,13 @@
     document.querySelectorAll(".ctx button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ctx === state.ctx)));
   }
 
+  function moveTarget(t) {
+    // Heute fällige (und überfällige): auf morgen. Alles Spätere: auf heute.
+    return t.due && t.due <= addDays(0)
+      ? { due: addDays(1), label: "Morgen", cls: "down", done: "Auf morgen verschoben" }
+      : { due: addDays(0), label: "Heute", cls: "up", done: "Auf heute geholt" };
+  }
+
   function taskRow(t) {
     const done = !!t.done_at;
     const late = !done && t.due && t.due < addDays(0);
@@ -219,29 +248,164 @@
     if (t.source) meta.push(t.source);
     const metaNodes = meta.flatMap((m, i) => (i ? [" · ", m] : [m]));
     const open = state.expanded === t.id;
+    const mv = moveTarget(t);
 
-    const li = el("li", { class: "task" + (done ? " done" : "") + (open ? " open" : "") },
+    const li = el("li", { class: "task" + (done ? " done" : "") + (open ? " open" : ""), "data-id": t.id },
+      done || open ? null : el("div", { class: "swipe-bg", "aria-hidden": "true" },
+        el("span", { class: "sw-done" }, "Erledigt"), el("span", { class: "sw-move" }, mv.label)),
       el("div", { class: "line" },
-        el("button", { class: "check", type: "button", "aria-label": done ? "Wieder öffnen" : "Erledigt", onclick: () => toggle(t) }, el("span")),
-        el("button", { class: "body", type: "button", "aria-expanded": String(open), onclick: () => expand(open ? null : t.id) },
+        done || open ? el("span", { class: "grip-space" }) : el("span", { class: "grip", title: "Ziehen zum Verschieben", "aria-hidden": "true" }),
+        el("button", { class: "check", type: "button", "aria-label": done ? "Wieder öffnen" : "Erledigt", onclick: (ev) => completeClick(t, ev) }, el("span")),
+        el("button", { class: "body", type: "button", "aria-expanded": String(open), onclick: (ev) => { if (!suppressClick(ev)) expand(open ? null : t.id); } },
           el("span", { class: "title" }, t.title),
           el("span", { class: "meta" }, metaNodes),
           t.notes && !open ? el("span", { class: "note" }, t.notes.split("\n")[0]) : null),
-        !done && !open ? moveButton(t) : null,
+        !done && !open
+          ? el("button", { class: "pull " + mv.cls, type: "button", "aria-label": mv.done, onclick: () => moveTo(t, { due: mv.due }, mv.done) }, mv.label)
+          : null,
         el("span", { class: "who", title: t.area === "haushalt" ? userName(t.owner) : null }, t.area === "haushalt" ? initials(t.owner) : "")));
     if (open) li.append(editor(t));
     return li;
   }
 
-  function moveButton(t) {
-    // Heute fällige (und überfällige) Aufgaben: auf morgen schieben. Alles Spätere: auf heute holen.
-    const dueNow = t.due && t.due <= addDays(0);
-    return dueNow
-      ? el("button", { class: "pull down", type: "button", "aria-label": "Auf morgen schieben", onclick: () => patch(t, { due: addDays(1) }) }, "Morgen")
-      : el("button", { class: "pull up", type: "button", "aria-label": "Auf heute holen", onclick: () => patch(t, { due: addDays(0) }) }, "Heute");
+  // Positionen merken und nach dem Neuaufbau weich nachziehen (FLIP)
+  function positions() {
+    const m = new Map();
+    document.querySelectorAll("#lists .task[data-id]").forEach((n) => m.set(n.dataset.id, n.getBoundingClientRect().top));
+    return m;
+  }
+  function animateFrom(before) {
+    if (reduceMotion || !before.size) return;
+    document.querySelectorAll("#lists .task[data-id]").forEach((n) => {
+      const old = before.get(n.dataset.id);
+      if (old == null) {
+        n.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "ease-out" });
+        return;
+      }
+      const dy = old - n.getBoundingClientRect().top;
+      if (Math.abs(dy) > 1) n.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+    });
   }
 
-  // Aufgeklappte Aufgabe: jede Änderung wird sofort gespeichert (Text nach kurzer Pause)
+  function render() {
+    if (state.dragging) return;
+    const before = positions();
+    renderHeader();
+    const g = groups();
+    const main = document.getElementById("lists");
+    const doneCount = g.today.filter((t) => t.done_at).length;
+    document.getElementById("progress").textContent = g.today.length ? doneCount + " / " + g.today.length + " erledigt" : "";
+
+    const sections = SECTIONS.map((sec) => {
+      const items = g[sec.id];
+      const list = el("ul", { "data-section": sec.id }, items.map(taskRow));
+      const head = [sec.title, el("span", { class: "count" }, items.length)];
+      if (!sec.collapsible) {
+        return el("section", { "data-section": sec.id }, el("h2", { class: "sec-head" }, head), list,
+          items.length ? null : el("p", { class: "empty" }, "Für heute ist nichts offen."));
+      }
+      const stored = load("open." + sec.id);
+      const hasOpen = items.some((t) => t.id === state.expanded);
+      const d = el("details", {
+        "data-section": sec.id, class: items.length ? null : "empty-section",
+        open: hasOpen || stored === "1" || (sec.openByDefault && stored == null),
+      }, el("summary", { class: "sec-head" }, head), list);
+      d.addEventListener("toggle", () => { if (!state.dragging) save("open." + sec.id, d.open ? "1" : "0"); });
+      return d;
+    });
+    main.replaceChildren(...sections);
+    animateFrom(before);
+    addForm.refresh();
+  }
+
+  // ---------- Hinweis mit Rückgängig
+
+  const toast = (function () {
+    const box = el("div", { class: "toast", role: "status", hidden: true });
+    document.getElementById("add").append(box);
+    let timer = null;
+    function hide() { box.hidden = true; clearTimeout(timer); }
+    function show(text, undo) {
+      clearTimeout(timer);
+      box.replaceChildren(...[el("span", null, text),
+        undo ? el("button", { type: "button", onclick: async () => { hide(); await undo(); } }, "Rückgängig") : null].filter(Boolean));
+      box.hidden = false;
+      if (!reduceMotion) box.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+      timer = setTimeout(hide, undo ? 5000 : 3500);
+    }
+    return { show, hide };
+  })();
+
+  // ---------- Aktionen (sofort sichtbar, Server im Hintergrund)
+
+  async function mutate(t, changes) {
+    const before = {};
+    for (const k of Object.keys(changes)) before[k] = t[k];
+    Object.assign(t, changes);
+    render();
+    const body = { ...changes };
+    if ("done_at" in body) { body.done = !!body.done_at; delete body.done_at; }
+    try {
+      const r = await api("tasks/" + t.id, { method: "PATCH", body });
+      Object.assign(t, r.task);
+      if (r.created) refresh(); // Wiederholung: nächste Aufgabe wurde angelegt
+      return { before, created: r.created };
+    } catch (e) {
+      Object.assign(t, before);
+      render();
+      toast.show("Nicht gespeichert: " + e.message);
+      return null;
+    }
+  }
+
+  async function moveTo(t, changes, label) {
+    const res = await mutate(t, changes);
+    if (res) toast.show(label, () => mutate(t, res.before));
+  }
+
+  function completeClick(t, ev) {
+    const row = ev.currentTarget.closest(".task");
+    if (!t.done_at && row && !reduceMotion) {
+      row.classList.add("checking");
+      setTimeout(() => complete(t), 260);
+    } else {
+      complete(t);
+    }
+  }
+
+  async function complete(t) {
+    const wasDone = !!t.done_at;
+    const res = await mutate(t, { done_at: wasDone ? null : new Date().toISOString() });
+    if (!res || wasDone) return;
+    if (navigator.vibrate) navigator.vibrate(8);
+    toast.show("Erledigt: " + t.title, async () => {
+      if (res.created) await api("tasks/" + res.created, { method: "DELETE" }).catch(() => {});
+      await mutate(t, { done_at: null });
+      if (res.created) refresh();
+    });
+  }
+
+  async function removeTask(t) {
+    state.flush = null;
+    state.expanded = null;
+    state.tasks = state.tasks.filter((x) => x.id !== t.id);
+    render();
+    try {
+      await api("tasks/" + t.id, { method: "DELETE" });
+    } catch (e) {
+      toast.show("Nicht gelöscht: " + e.message);
+      refresh();
+      return;
+    }
+    toast.show("Gelöscht: " + t.title, async () => {
+      const copy = { title: t.title, notes: t.notes, area: t.area, owner: t.owner, due: t.due, repeat: t.repeat, sort: key(t) };
+      try { await api("tasks", { method: "POST", body: copy }); } catch (e) { toast.show(e.message); }
+      refresh();
+    });
+  }
+
+  // ---------- Aufgeklappte Aufgabe: jede Änderung wird sofort gespeichert
+
   function editor(t) {
     const title = el("input", { name: "title", value: t.title, required: true, "aria-label": "Titel", enterkeyhint: "done" });
     const error = el("p", { class: "error", role: "alert" });
@@ -250,7 +414,7 @@
     let timer = null;
     let queue = Promise.resolve();
 
-    function save(rerender) {
+    function persist(rerender) {
       clearTimeout(timer);
       timer = null;
       const body = { title: title.value.trim() || t.title, ...fields.read() };
@@ -258,8 +422,6 @@
       queue = queue.then(async () => {
         try {
           const r = await api("tasks/" + t.id, { method: "PATCH", body });
-          const i = state.tasks.findIndex((x) => x.id === t.id);
-          if (i >= 0) state.tasks[i] = r.task;
           Object.assign(t, r.task);
           error.textContent = "";
           if (rerender && state.expanded === t.id) {
@@ -277,35 +439,31 @@
       });
       return queue;
     }
-    function saveSoon() {
+    function persistSoon() {
       status.textContent = "";
       clearTimeout(timer);
-      timer = setTimeout(() => save(false), 700);
+      timer = setTimeout(() => persist(false), 700);
     }
 
-    // Auswahlfelder und Datum: sofort speichern; Notiz: nach kurzer Tipp-Pause
-    const fields = detailFields(t, (field) => (field === "notes" ? saveSoon() : save(true)));
-    title.addEventListener("input", saveSoon);
-    title.addEventListener("blur", () => { if (timer) save(false); });
-    fields.node.querySelector("textarea").addEventListener("blur", () => { if (timer) save(false); });
-
-    state.flush = () => (timer ? save(false) : queue);
+    const fields = detailFields(t, (field) => (field === "notes" ? persistSoon() : persist(true)));
+    title.addEventListener("input", persistSoon);
+    title.addEventListener("blur", () => { if (timer) persist(false); });
+    fields.node.querySelector("textarea").addEventListener("blur", () => { if (timer) persist(false); });
+    state.flush = () => (timer ? persist(false) : queue);
 
     const form = el("form", { class: "editor" },
       el("label", null, el("span", null, "Titel"), title),
       fields.node, error,
       el("div", { class: "actions" },
-        el("button", { type: "button", class: "danger", onclick: () => remove(t, error) }, "Löschen"),
+        el("button", { type: "button", class: "danger", onclick: () => removeTask(t) }, "Löschen"),
         el("span", { class: "spacer" }),
         status,
         el("button", { type: "button", class: "primary", onclick: () => expand(null) }, "Fertig")));
     form.addEventListener("submit", (ev) => { ev.preventDefault(); expand(null); });
-    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") expand(null); });
     return form;
   }
 
   async function expand(id) {
-    // Erst ausstehende Änderungen der offenen Aufgabe speichern
     if (state.flush) {
       const flush = state.flush;
       state.flush = null;
@@ -316,39 +474,242 @@
     if (closing) await refresh(); else render();
     if (id != null) {
       const row = document.querySelector(".task.open");
-      if (row) row.scrollIntoView({ block: "nearest" });
+      if (row) row.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
     }
   }
 
-  function render() {
-    renderHeader();
-    const g = groups();
-    const main = document.getElementById("lists");
-    const doneCount = g.today.filter((t) => t.done_at).length;
-    document.getElementById("progress").textContent = g.today.length ? doneCount + " / " + g.today.length + " erledigt" : "";
+  // ---------- Gesten: Ziehen zum Sortieren, Wischen zum Erledigen/Verschieben
 
-    const section = (title, items, opts) => {
-      const list = el("ul", null, items.map(taskRow));
-      const head = [title, el("span", { class: "count" }, items.length)];
-      if (opts.collapsible) {
-        const hasOpen = items.some((t) => t.id === state.expanded);
-        const d = el("details", { open: hasOpen || load("open." + opts.key) === "1" || (opts.openByDefault && load("open." + opts.key) == null) },
-          el("summary", null, head), list);
-        d.addEventListener("toggle", () => save("open." + opts.key, d.open ? "1" : "0"));
-        return d;
-      }
-      return el("section", null, el("h2", null, head),
-        items.length ? list : el("p", { class: "empty" }, "Für heute ist nichts offen."));
-    };
-
-    main.replaceChildren(...[
-      section("Heute", g.today, {}),
-      g.tomorrow.length ? section("Morgen", g.tomorrow, { collapsible: true, key: "tomorrow", openByDefault: true }) : null,
-      g.week.length ? section("Diese Woche", g.week, { collapsible: true, key: "week" }) : null,
-      g.later.length ? section("Später", g.later, { collapsible: true, key: "later" }) : null,
-    ].filter(Boolean));
-    addForm.refresh();
+  let clickBlockedUntil = 0;
+  function suppressClick(ev) {
+    if (Date.now() < clickBlockedUntil) { ev.preventDefault(); return true; }
+    return false;
   }
+
+  const gestures = (function () {
+    const main = document.getElementById("lists");
+    let g = null; // aktuelle Geste
+
+    function taskById(id) { return state.tasks.find((t) => String(t.id) === String(id)); }
+
+    main.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || g) return;
+      const row = ev.target.closest(".task[data-id]");
+      if (!row || row.classList.contains("open") || row.classList.contains("done")) return;
+      const onGrip = !!ev.target.closest(".grip");
+      const onControl = !!ev.target.closest(".check, .pull");
+      if (onControl && !onGrip) return;
+      g = {
+        row, id: row.dataset.id, pointerId: ev.pointerId, type: ev.pointerType,
+        x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY,
+        mode: onGrip ? "drag" : "pending",
+      };
+      if (onGrip) { ev.preventDefault(); startDrag(); }
+    });
+
+    window.addEventListener("pointermove", (ev) => {
+      if (!g || ev.pointerId !== g.pointerId) return;
+      g.x = ev.clientX; g.y = ev.clientY;
+      const dx = g.x - g.x0, dy = g.y - g.y0;
+      if (g.mode === "pending") {
+        if (Math.hypot(dx, dy) < 8) return;
+        if (g.type === "mouse") startDrag();
+        else if (Math.abs(dx) > Math.abs(dy)) startSwipe();
+        else { g = null; return; } // senkrecht mit dem Finger: normal scrollen
+      }
+      if (g.mode === "drag") moveDrag();
+      else if (g.mode === "swipe") moveSwipe(dx);
+    });
+
+    window.addEventListener("pointerup", (ev) => { if (g && ev.pointerId === g.pointerId) finish(false); });
+    window.addEventListener("pointercancel", (ev) => { if (g && ev.pointerId === g.pointerId) finish(true); });
+    window.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && g && g.mode === "drag") finish(true); });
+    // Während des Ziehens darf die Seite nicht mitscrollen (iOS)
+    document.addEventListener("touchmove", (ev) => { if (g && (g.mode === "drag" || g.mode === "swipe")) ev.preventDefault(); }, { passive: false });
+
+    function finish(cancel) {
+      const cur = g;
+      g = null;
+      if (!cur) return;
+      if (cur.mode === "drag") endDrag(cur, cancel);
+      else if (cur.mode === "swipe") endSwipe(cur, cancel);
+    }
+
+    // --- Wischen
+    function startSwipe() {
+      g.mode = "swipe";
+      g.line = g.row.querySelector(".line");
+      g.row.classList.add("swiping");
+      g.line.style.transition = "none";
+    }
+    function moveSwipe(dx) {
+      const w = g.row.offsetWidth;
+      const x = Math.max(-w * 0.6, Math.min(w * 0.6, dx));
+      g.line.style.transform = `translateX(${x}px)`;
+      g.row.classList.toggle("sw-right", x > 0);
+      g.row.classList.toggle("sw-left", x < 0);
+      const armed = Math.abs(x) > 80;
+      if (armed !== g.armed && armed && navigator.vibrate) navigator.vibrate(6);
+      g.armed = armed;
+      g.row.classList.toggle("armed", armed);
+    }
+    function endSwipe(cur, cancel) {
+      clickBlockedUntil = Date.now() + 350;
+      const dx = cur.x - cur.x0;
+      const t = taskById(cur.id);
+      const done = !cancel && t && Math.abs(dx) > 80;
+      cur.line.style.transition = "";
+      if (done) {
+        const w = cur.row.offsetWidth;
+        cur.line.style.transform = `translateX(${dx > 0 ? w : -w}px)`;
+        setTimeout(() => {
+          if (dx > 0) complete(t);
+          else { const mv = moveTarget(t); moveTo(t, { due: mv.due }, mv.done); }
+        }, reduceMotion ? 0 : 160);
+      } else {
+        cur.line.style.transform = "";
+        setTimeout(() => cur.row.classList.remove("swiping", "sw-left", "sw-right", "armed"), 200);
+      }
+    }
+
+    // --- Ziehen
+    function startDrag() {
+      g.mode = "drag";
+      state.dragging = true;
+      if (navigator.vibrate) navigator.vibrate(10);
+      main.classList.add("dragging");
+      const rect = g.row.getBoundingClientRect();
+      g.offsetY = g.y0 - rect.top;
+      g.ghost = g.row.cloneNode(true);
+      g.ghost.classList.add("ghost");
+      Object.assign(g.ghost.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px" });
+      document.body.append(g.ghost);
+      g.row.classList.add("placeholder");
+      g.target = null;
+      document.body.classList.add("is-dragging");
+      autoScroll();
+    }
+
+    function autoScroll() {
+      if (!g || g.mode !== "drag") return;
+      const addTop = document.getElementById("add").getBoundingClientRect().top;
+      let v = 0;
+      if (g.y < 90) v = -Math.ceil((90 - g.y) / 6);
+      else if (g.y > addTop - 70) v = Math.ceil((g.y - (addTop - 70)) / 6);
+      if (v) { window.scrollBy(0, v); moveDrag(); }
+      requestAnimationFrame(autoScroll);
+    }
+
+    // Platzhalter verschieben, die Nachbarn rutschen weich nach
+    function placeAt(parent, before) {
+      if (g.row.parentNode === parent && g.row.nextSibling === before) return;
+      const moved = [...main.querySelectorAll(".task[data-id]:not(.placeholder)")];
+      const old = new Map(moved.map((n) => [n, n.getBoundingClientRect().top]));
+      parent.insertBefore(g.row, before);
+      if (reduceMotion) return;
+      for (const n of moved) {
+        const dy = old.get(n) - n.getBoundingClientRect().top;
+        if (Math.abs(dy) > 1) n.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 160, easing: "ease-out" });
+      }
+    }
+
+    function moveDrag() {
+      g.ghost.style.top = g.y - g.offsetY + "px";
+      main.querySelectorAll(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+      const under = document.elementFromPoint(Math.min(Math.max(g.x, 10), window.innerWidth - 10), g.y);
+      if (!under || !main.contains(under)) return;
+      const container = under.closest("section[data-section], details[data-section]");
+      if (!container) return;
+      const section = container.dataset.section;
+      const ul = container.querySelector("ul");
+      const closed = container.tagName === "DETAILS" && !container.open;
+      if (closed) {
+        // zugeklappter Abschnitt: auf die Überschrift ziehen hängt ans Ende an
+        container.classList.add("drop-target");
+        g.target = { section, end: true };
+        return;
+      }
+      g.target = { section };
+      const over = under.closest(".task[data-id]");
+      if (over && over !== g.row && !over.classList.contains("done")) {
+        const r = over.getBoundingClientRect();
+        placeAt(ul, g.y < r.top + r.height / 2 ? over : over.nextSibling);
+      } else if (!over) {
+        // Überschrift oder freie Fläche des Abschnitts: vor erledigte, sonst ans Ende
+        const firstDone = ul.querySelector(".task.done");
+        if (under.closest(".sec-head")) placeAt(ul, ul.querySelector(".task[data-id]:not(.placeholder)"));
+        else if (g.row.parentNode !== ul) placeAt(ul, firstDone);
+      }
+    }
+
+    function endDrag(cur, cancel) {
+      clickBlockedUntil = Date.now() + 350;
+      main.classList.remove("dragging");
+      document.body.classList.remove("is-dragging");
+      main.querySelectorAll(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+      const t = taskById(cur.id);
+      const finishVisual = () => {
+        cur.ghost.remove();
+        cur.row.classList.remove("placeholder");
+        state.dragging = false;
+      };
+      if (cancel || !t || !cur.target) { finishVisual(); render(); return; }
+
+      const changes = dropChanges(t, cur);
+      // Kärtchen landet sichtbar an seinem Platz
+      const dest = cur.row.getBoundingClientRect();
+      const landing = !cur.target.end && !reduceMotion
+        ? cur.ghost.animate([{ top: cur.ghost.style.top }, { top: dest.top + "px" }], { duration: 140, easing: "ease-out" }).finished
+        : Promise.resolve();
+      landing.then(() => {
+        finishVisual();
+        if (!changes) { render(); return; }
+        const destSection = cur.target.end ? cur.target.section : cur.row.parentNode.dataset.section;
+        const label = changes.due !== undefined && changes.due !== t.due
+          ? "Verschoben nach " + ((SECTIONS.find((s) => s.id === destSection) || {}).title || "")
+          : "Reihenfolge geändert";
+        moveTo(t, changes, label);
+      });
+    }
+
+    // Neue Fälligkeit und Position aus dem Platz des Platzhalters ableiten
+    function dropChanges(t, cur) {
+      // Maßgeblich ist, wo der Platzhalter liegt (außer beim Ablegen auf einen zugeklappten Abschnitt)
+      const section = cur.target.end ? cur.target.section : (cur.row.parentNode.dataset.section || cur.target.section);
+      const g2 = groups();
+      const others = g2[section].filter((x) => x.id !== t.id && !x.done_at);
+      let prev = null, next = null;
+      if (cur.target.end) {
+        prev = others[others.length - 1] || null;
+      } else {
+        const ids = [...cur.row.parentNode.querySelectorAll(".task[data-id]")].map((n) => n.dataset.id);
+        const i = ids.indexOf(String(t.id));
+        const find = (id) => others.find((x) => String(x.id) === id) || null;
+        for (let j = i - 1; j >= 0 && !prev; j--) prev = find(ids[j]);
+        for (let j = i + 1; j < ids.length && !next; j++) next = find(ids[j]);
+      }
+      const changes = {};
+      // Fälligkeit
+      let due = t.due;
+      if (section === "today") { if (sectionOf(t) !== "today") due = addDays(0); }
+      else if (section === "tomorrow") due = addDays(1);
+      else {
+        const near = prev || next;
+        if (near) due = near.due;
+        else if (sectionOf(t) !== section) due = section === "week" ? addDays(2) : null;
+      }
+      if (due !== t.due) changes.due = due;
+      // Reihenfolge
+      let sort;
+      if (prev && next) sort = (key(prev) + key(next)) / 2;
+      else if (prev) sort = key(prev) + 1;
+      else if (next) sort = key(next) - 1;
+      if (sort !== undefined && sort !== key(t)) changes.sort = sort;
+      return Object.keys(changes).length ? changes : null;
+    }
+
+    return {};
+  })();
 
   // ---------- Neue Aufgabe: Textzeile + aufklappbare Details
 
@@ -402,29 +763,38 @@
       ev.preventDefault();
       const p = current();
       if (!p.title) { input.focus(); return; }
+      input.value = "";
+      manual = new Set();
+      if (fields) fields.set(parse(""));
+      showPreview();
       try {
-        await api("tasks", { method: "POST", body: p });
-        input.value = "";
-        manual = new Set();
-        if (fields) fields.set(parse(""));
-      } catch (e) { alert(e.message); }
-      refresh();
+        const created = await api("tasks", { method: "POST", body: p });
+        state.tasks.push(created);
+        render();
+        const sec = SECTIONS.find((s) => s.id === sectionOf(created));
+        if (sec && sec.id !== "today") toast.show("Angelegt unter " + sec.title);
+      } catch (e) {
+        input.value = p.title;
+        toast.show("Nicht angelegt: " + e.message);
+      }
       input.focus();
     });
 
     return {
       refresh() {
         // Personenliste kann sich geändert haben: Felder neu aufbauen, solange nichts von Hand gesetzt ist
-        if (!panel.hidden && manual.size === 0) { build(); syncFromText(); }
+        if (!panel.hidden && manual.size === 0 && document.activeElement && !panel.contains(document.activeElement)) { build(); syncFromText(); }
         showPreview();
       },
       restore() { if (load("details") === "1") setOpen(true); },
+      focus() { input.focus(); },
     };
   })();
 
-  // ---------- Aktionen
+  // ---------- Laden und Abgleich
 
   async function refresh() {
+    if (state.dragging) return;
     try {
       const [me, data] = await Promise.all([api("me"), api("tasks")]);
       state.me = me;
@@ -437,36 +807,22 @@
     }
   }
 
-  async function patch(t, body) {
-    try {
-      await api("tasks/" + t.id, { method: "PATCH", body });
-    } catch (e) { alert(e.message); }
-    refresh();
-  }
-
-  function toggle(t) { patch(t, { done: !t.done_at }); }
-
-  async function remove(t, error) {
-    if (!confirm("Aufgabe löschen?")) return;
-    try {
-      await api("tasks/" + t.id, { method: "DELETE" });
-      state.flush = null;
-      state.expanded = null;
-      refresh();
-    } catch (e) { error.textContent = e.message; }
-  }
-
   document.querySelectorAll(".ctx button").forEach((b) => b.addEventListener("click", () => {
     state.ctx = b.dataset.ctx;
     save("ctx", state.ctx);
     render();
   }));
 
-  // ---------- Abgleich zwischen Geräten (nicht während man etwas bearbeitet)
+  // Tastatur: n = neue Aufgabe, Esc = zuklappen
+  document.addEventListener("keydown", (ev) => {
+    const typing = ev.target.closest && ev.target.closest("input, textarea, select");
+    if (ev.key === "Escape" && state.expanded != null) { ev.preventDefault(); expand(null); }
+    else if (!typing && !ev.metaKey && !ev.ctrlKey && !ev.altKey && (ev.key === "n" || ev.key === "N")) { ev.preventDefault(); addForm.focus(); }
+  });
 
   function busy() {
     const a = document.activeElement;
-    return state.expanded != null || (a && a.closest && a.closest("#add-details"));
+    return state.dragging || state.expanded != null || (a && a.closest && a.closest("#add-details"));
   }
   setInterval(() => { if (!document.hidden && !busy()) refresh(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy()) refresh(); });

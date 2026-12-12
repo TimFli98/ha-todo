@@ -69,6 +69,10 @@ def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     with db() as conn:
         conn.executescript(SCHEMA)
+        # Migration 0.3: eigene Reihenfolge per Drag-and-drop
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")}
+        if "sort" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN sort REAL")
 
 
 def now_iso():
@@ -160,6 +164,14 @@ def check_fields(conn, me, data, current=None):
         if rep is not None and rep not in REPEATS:
             raise ApiError(400, "Ungültige Wiederholung")
         out["repeat"] = rep
+    if "sort" in data:
+        if data["sort"] is None:
+            out["sort"] = None
+        else:
+            try:
+                out["sort"] = float(data["sort"])
+            except (TypeError, ValueError):
+                raise ApiError(400, "Ungültige Reihenfolge")
     return out
 
 
@@ -172,11 +184,11 @@ def done_fields(conn, row, data, actor, fields):
         fields["done_at"], fields["done_by"] = now_iso(), actor
         if row["repeat"]:
             cur = conn.execute(
-                "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, created_at, created_by) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, sort, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     row["title"], row["notes"], row["area"], row["owner"],
-                    next_due(row["due"], row["repeat"]), row["repeat"], row["source"], now_iso(), actor,
+                    next_due(row["due"], row["repeat"]), row["repeat"], row["source"], row["sort"], now_iso(), actor,
                 ),
             )
             created = cur.lastrowid
@@ -368,11 +380,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/api/tasks":
             fields = check_fields(conn, me, self.read_json())
             cur = conn.execute(
-                "INSERT INTO tasks (title, notes, area, owner, due, repeat, created_at, created_by) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks (title, notes, area, owner, due, repeat, sort, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     fields["title"], fields.get("notes", ""), fields["area"], fields["owner"],
-                    fields.get("due"), fields.get("repeat"), now_iso(), me,
+                    fields.get("due"), fields.get("repeat"), fields.get("sort"), now_iso(), me,
                 ),
             )
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()

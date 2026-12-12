@@ -1,4 +1,4 @@
-# Heim-To-do – Home-Assistant-Add-on und Integration (v0.2)
+# Heim-To-do – Home-Assistant-Add-on und Integration (v0.3)
 
 Gemeinsame To-do-Listen für Tim und Jana mit einer Heute-Ansicht als Startseite.
 Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (Ingress).
@@ -20,6 +20,19 @@ Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (In
 - **Hook-API** für Automatisierungen (Müllkalender, Push-Nachrichten).
 - **Integration für Home Assistant**: Listen als To-do-Entitäten, dadurch Sprachsteuerung mit Assist und Siri.
 - Daten in SQLite unter `/data`, also automatisch in jedem Home-Assistant-Backup.
+
+## Bedienung
+
+| Geste | Wirkung |
+| --- | --- |
+| Griff `⋮⋮` links ziehen (am Laptop: ganze Zeile ziehen) | Reihenfolge ändern oder in einen anderen Abschnitt verschieben. Auf eine zugeklappte Überschrift ziehen hängt dort an. |
+| Nach rechts wischen | Erledigt |
+| Nach links wischen | Heute → Morgen, später → Heute |
+| Tippen auf die Aufgabe | Aufklappen und bearbeiten, speichert automatisch |
+| Rückgängig im Hinweis unten | Erledigen, Verschieben und Löschen zurücknehmen (5 Sekunden) |
+| Taste `n` / `Esc` | Neue Aufgabe / Aufgeklappte schließen |
+
+Alles reagiert sofort, gespeichert wird im Hintergrund. Klappt das nicht, erscheint ein Hinweis und der alte Stand kommt zurück.
 
 ## Installation (lokales Add-on)
 
