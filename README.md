@@ -14,7 +14,8 @@ Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (In
   - `@jana` `@tim` `@alle` – Person bei Haushaltsaufgaben
   - `heute` `morgen` `übermorgen` `freitag` `später` – Fälligkeit (ohne: heute)
   - `täglich` `wöchentlich` `monatlich` – Wiederholung
-- **Abhaken, auf morgen schieben, bearbeiten, löschen**. Wiederkehrende Aufgaben legen beim Abhaken die nächste an.
+- **Alle Felder direkt beim Anlegen**: „Details“ neben dem Eingabefeld zeigt Bereich, Person, Fälligkeit, Wiederholung und Notiz. Kürzel im Text füllen die Felder vor.
+- **Bearbeiten in der Liste**: Tippen auf eine Aufgabe klappt sie auf (Titel, Felder, Heute/Morgen/Ohne Datum, Löschen). Wiederkehrende Aufgaben legen beim Abhaken die nächste an.
 - **Hell und dunkel** folgt dem Gerät. Abgleich zwischen Geräten alle 30 Sekunden und beim Zurückwechseln in die App.
 - **Hook-API** für Automatisierungen (Müllkalender, Push-Nachrichten).
 - **Integration für Home Assistant**: Listen als To-do-Entitäten, dadurch Sprachsteuerung mit Assist und Siri.

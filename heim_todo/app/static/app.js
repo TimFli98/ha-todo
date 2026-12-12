@@ -4,6 +4,7 @@
   "use strict";
 
   const AREA = { haushalt: "Haushalt", privat: "Privat", arbeit: "Arbeit" };
+  const REPEAT = { daily: "täglich", weekly: "wöchentlich", monthly: "monatlich" };
   const WEEKDAYS = ["sonntag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag"];
   const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
@@ -12,7 +13,7 @@
     users: [],
     tasks: [],
     ctx: load("ctx") || "alles",
-    editing: null,
+    expanded: null, // id der Aufgabe, die gerade aufgeklappt bearbeitet wird
   };
 
   // ---------- kleine Hilfen
@@ -102,7 +103,7 @@
       return " ";
     });
     if (area !== "haushalt") owner = state.me && state.me.id;
-    return { title: t.replace(/\s+/g, " ").trim(), area, owner, due: due || null, repeat: repeat || null };
+    return { title: t.replace(/\s+/g, " ").trim(), area, owner, due: due || null, repeat: repeat || null, notes: "" };
   }
 
   function describeDue(due) {
@@ -113,7 +114,66 @@
     if (d === 2) return "übermorgen";
     if (d < 0) return d === -1 ? "seit gestern" : "seit " + -d + " Tagen";
     const date = new Date(due + "T12:00");
-    return WEEKDAYS[date.getDay()].replace(/^./, (c) => c.toUpperCase()) + ", " + date.getDate() + ". " + MONTHS[date.getMonth()];
+    const wd = WEEKDAYS[date.getDay()].replace(/^./, (c) => c.toUpperCase());
+    return d < 7 ? wd : wd + ", " + date.getDate() + ". " + MONTHS[date.getMonth()];
+  }
+
+  // ---------- Felder für Details (beim Anlegen und beim Bearbeiten dieselben)
+
+  function detailFields(values, onUserChange) {
+    const ownerOptions = [el("option", { value: "alle" }, "alle"), ...state.users.map((u) => el("option", { value: u.id }, u.name))];
+    const area = el("select", { name: "area" }, Object.entries(AREA).map(([k, v]) => el("option", { value: k }, v)));
+    const owner = el("select", { name: "owner" }, ownerOptions);
+    const due = el("input", { name: "due", type: "date" });
+    const repeat = el("select", { name: "repeat" },
+      el("option", { value: "" }, "nie"), Object.entries(REPEAT).map(([k, v]) => el("option", { value: k }, v)));
+    const notes = el("textarea", { name: "notes", rows: "2", placeholder: "Notiz" });
+
+    const chip = (label, value) => el("button", {
+      type: "button", class: "chip", "data-due": value,
+      onclick: () => { due.value = value; sync(); changed("due"); },
+    }, label);
+    const chips = el("div", { class: "chips" }, chip("Heute", addDays(0)), chip("Morgen", addDays(1)), chip("Ohne", ""));
+
+    function sync() {
+      owner.disabled = area.value !== "haushalt";
+      if (owner.disabled) owner.value = state.me ? state.me.id : owner.value;
+      chips.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.due === due.value)));
+    }
+    function changed(field) { if (onUserChange) onUserChange(field); }
+    area.addEventListener("change", () => { sync(); changed("area"); });
+    owner.addEventListener("change", () => changed("owner"));
+    due.addEventListener("change", () => { sync(); changed("due"); });
+    repeat.addEventListener("change", () => changed("repeat"));
+    notes.addEventListener("input", () => changed("notes"));
+
+    function set(v, only) {
+      const want = (k) => !only || only.has(k);
+      if (want("area")) area.value = v.area;
+      if (want("owner")) owner.value = v.owner || "alle";
+      if (want("due")) due.value = v.due || "";
+      if (want("repeat")) repeat.value = v.repeat || "";
+      if (want("notes")) notes.value = v.notes || "";
+      sync();
+    }
+    function read() {
+      return {
+        area: area.value,
+        owner: area.value === "haushalt" ? owner.value : state.me && state.me.id,
+        due: due.value || null,
+        repeat: repeat.value || null,
+        notes: notes.value,
+      };
+    }
+    set(values);
+
+    const label = (text, ctrl) => el("label", null, el("span", null, text), ctrl);
+    const node = el("div", { class: "fields" },
+      el("div", { class: "row" }, label("Bereich", area), label("Person", owner)),
+      el("div", { class: "row" }, label("Fällig", due), label("Wiederholen", repeat)),
+      chips,
+      label("Notiz", notes));
+    return { node, set, read };
   }
 
   // ---------- Sichtbarkeit und Gruppen
@@ -149,25 +209,58 @@
     document.querySelectorAll(".ctx button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ctx === state.ctx)));
   }
 
-  function taskRow(t, withLater) {
+  function taskRow(t) {
     const done = !!t.done_at;
-    const today = addDays(0);
-    const late = !done && t.due && t.due < today;
-    const meta = [];
-    if (late) meta.push(el("span", { class: "late" }, "überfällig " + describeDue(t.due)));
-    else if (t.due && t.due > addDays(0)) meta.push(describeDue(t.due));
-    meta.push(AREA[t.area]);
+    const late = !done && t.due && t.due < addDays(0);
+    const meta = [late ? el("span", { class: "late" }, "überfällig " + describeDue(t.due)) : describeDue(t.due), AREA[t.area]];
+    if (t.repeat) meta.push(REPEAT[t.repeat]);
     if (t.source) meta.push(t.source);
-    if (t.repeat) meta.push({ daily: "täglich", weekly: "wöchentlich", monthly: "monatlich" }[t.repeat]);
     const metaNodes = meta.flatMap((m, i) => (i ? [" · ", m] : [m]));
+    const open = state.expanded === t.id;
 
-    return el("li", { class: "task" + (done ? " done" : "") },
-      el("button", { class: "check", type: "button", "aria-label": done ? "Wieder öffnen" : "Erledigt", onclick: () => toggle(t) }, el("span")),
-      el("button", { class: "body", type: "button", onclick: () => openEdit(t) },
-        el("span", { class: "title" }, t.title),
-        el("span", { class: "meta" }, metaNodes)),
-      withLater && !done ? el("button", { class: "later", type: "button", onclick: () => patch(t, { due: addDays(1) }) }, "morgen") : null,
-      el("span", { class: "who", title: t.area === "haushalt" ? userName(t.owner) : null }, t.area === "haushalt" ? initials(t.owner) : ""));
+    const li = el("li", { class: "task" + (done ? " done" : "") + (open ? " open" : "") },
+      el("div", { class: "line" },
+        el("button", { class: "check", type: "button", "aria-label": done ? "Wieder öffnen" : "Erledigt", onclick: () => toggle(t) }, el("span")),
+        el("button", { class: "body", type: "button", "aria-expanded": String(open), onclick: () => expand(open ? null : t.id) },
+          el("span", { class: "title" }, t.title),
+          el("span", { class: "meta" }, metaNodes),
+          t.notes && !open ? el("span", { class: "note" }, t.notes.split("\n")[0]) : null),
+        el("span", { class: "who", title: t.area === "haushalt" ? userName(t.owner) : null }, t.area === "haushalt" ? initials(t.owner) : "")));
+    if (open) li.append(editor(t));
+    return li;
+  }
+
+  function editor(t) {
+    const title = el("input", { name: "title", value: t.title, required: true, "aria-label": "Titel" });
+    const fields = detailFields(t);
+    const error = el("p", { class: "error", role: "alert" });
+    const form = el("form", { class: "editor" },
+      el("label", null, el("span", null, "Titel"), title),
+      fields.node, error,
+      el("div", { class: "actions" },
+        el("button", { type: "button", class: "danger", onclick: () => remove(t, error) }, "Löschen"),
+        el("span", { class: "spacer" }),
+        el("button", { type: "button", onclick: () => expand(null) }, "Abbrechen"),
+        el("button", { type: "submit", class: "primary" }, "Speichern")));
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        await api("tasks/" + t.id, { method: "PATCH", body: { title: title.value, ...fields.read() } });
+        state.expanded = null;
+        refresh();
+      } catch (e) { error.textContent = e.message; }
+    });
+    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") expand(null); });
+    return form;
+  }
+
+  function expand(id) {
+    state.expanded = id;
+    render();
+    if (id != null) {
+      const input = document.querySelector(".task.open .editor input[name=title]");
+      if (input) input.closest(".task").scrollIntoView({ block: "nearest" });
+    }
   }
 
   function render() {
@@ -178,10 +271,11 @@
     document.getElementById("progress").textContent = g.today.length ? doneCount + " / " + g.today.length + " erledigt" : "";
 
     const section = (title, items, opts) => {
-      const list = el("ul", null, items.map((t) => taskRow(t, opts.later)));
+      const list = el("ul", null, items.map(taskRow));
       const head = [title, el("span", { class: "count" }, items.length)];
       if (opts.collapsible) {
-        const d = el("details", { open: load("open." + opts.key) === "1" || (opts.openByDefault && load("open." + opts.key) == null) },
+        const hasOpen = items.some((t) => t.id === state.expanded);
+        const d = el("details", { open: hasOpen || load("open." + opts.key) === "1" || (opts.openByDefault && load("open." + opts.key) == null) },
           el("summary", null, head), list);
         d.addEventListener("toggle", () => save("open." + opts.key, d.open ? "1" : "0"));
         return d;
@@ -191,23 +285,85 @@
     };
 
     main.replaceChildren(...[
-      section("Heute", g.today, { later: true }),
+      section("Heute", g.today, {}),
       g.tomorrow.length ? section("Morgen", g.tomorrow, { collapsible: true, key: "tomorrow", openByDefault: true }) : null,
       g.week.length ? section("Diese Woche", g.week, { collapsible: true, key: "week" }) : null,
       g.later.length ? section("Später", g.later, { collapsible: true, key: "later" }) : null,
     ].filter(Boolean));
-    updatePreview();
+    addForm.refresh();
   }
 
-  function updatePreview() {
+  // ---------- Neue Aufgabe: Textzeile + aufklappbare Details
+
+  const addForm = (function () {
+    const form = document.getElementById("add");
     const input = document.getElementById("add-input");
-    const p = parse(input.value);
-    const parts = [AREA[p.area]];
-    if (p.area === "haushalt") parts.push(userName(p.owner));
-    parts.push(describeDue(p.due));
-    if (p.repeat) parts.push({ daily: "täglich", weekly: "wöchentlich", monthly: "monatlich" }[p.repeat]);
-    document.getElementById("add-preview").textContent = (input.value.trim() ? "→ " : "Landet in: ") + parts.join(" · ");
-  }
+    const panel = document.getElementById("add-details");
+    const toggleBtn = document.getElementById("add-toggle");
+    const preview = document.getElementById("add-preview");
+    let fields = null;
+    let manual = new Set(); // Felder, die von Hand gesetzt wurden, gewinnen gegen Kürzel im Text
+
+    function build() {
+      fields = detailFields(parse(input.value), (field) => { manual.add(field); showPreview(); });
+      panel.replaceChildren(fields.node);
+    }
+    function current() {
+      const p = parse(input.value);
+      if (!fields || panel.hidden) return p;
+      const v = fields.read();
+      for (const k of manual) p[k] = v[k];
+      if (manual.has("area") && v.area !== "haushalt") p.owner = v.owner;
+      return p;
+    }
+    function syncFromText() {
+      if (!fields) return;
+      const p = parse(input.value);
+      const auto = new Set(["area", "owner", "due", "repeat"].filter((k) => !manual.has(k)));
+      fields.set(p, auto);
+    }
+    function showPreview() {
+      const p = current();
+      const parts = [AREA[p.area]];
+      if (p.area === "haushalt") parts.push(userName(p.owner));
+      parts.push(describeDue(p.due));
+      if (p.repeat) parts.push(REPEAT[p.repeat]);
+      preview.textContent = (input.value.trim() ? "→ " : "Landet in: ") + parts.join(" · ");
+      preview.hidden = !panel.hidden && !input.value.trim();
+    }
+    function setOpen(open) {
+      panel.hidden = !open;
+      toggleBtn.setAttribute("aria-expanded", String(open));
+      save("details", open ? "1" : "0");
+      if (open) { if (!fields) build(); syncFromText(); }
+      showPreview();
+    }
+
+    toggleBtn.addEventListener("click", () => setOpen(panel.hidden));
+    input.addEventListener("input", () => { syncFromText(); showPreview(); });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const p = current();
+      if (!p.title) { input.focus(); return; }
+      try {
+        await api("tasks", { method: "POST", body: p });
+        input.value = "";
+        manual = new Set();
+        if (fields) fields.set(parse(""));
+      } catch (e) { alert(e.message); }
+      refresh();
+      input.focus();
+    });
+
+    return {
+      refresh() {
+        // Personenliste kann sich geändert haben: Felder neu aufbauen, solange nichts von Hand gesetzt ist
+        if (!panel.hidden && manual.size === 0) { build(); syncFromText(); }
+        showPreview();
+      },
+      restore() { if (load("details") === "1") setOpen(true); },
+    };
+  })();
 
   // ---------- Aktionen
 
@@ -217,6 +373,7 @@
       state.me = me;
       state.users = me.users;
       state.tasks = data.tasks;
+      if (state.expanded != null && !state.tasks.some((t) => t.id === state.expanded)) state.expanded = null;
       render();
     } catch (e) {
       document.getElementById("lists").replaceChildren(el("p", { class: "empty" }, "Keine Verbindung: " + e.message));
@@ -232,18 +389,14 @@
 
   function toggle(t) { patch(t, { done: !t.done_at }); }
 
-  document.getElementById("add").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const input = document.getElementById("add-input");
-    const p = parse(input.value);
-    if (!p.title) return;
+  async function remove(t, error) {
+    if (!confirm("Aufgabe löschen?")) return;
     try {
-      await api("tasks", { method: "POST", body: p });
-      input.value = "";
-    } catch (e) { alert(e.message); }
-    refresh();
-  });
-  document.getElementById("add-input").addEventListener("input", updatePreview);
+      await api("tasks/" + t.id, { method: "DELETE" });
+      state.expanded = null;
+      refresh();
+    } catch (e) { error.textContent = e.message; }
+  }
 
   document.querySelectorAll(".ctx button").forEach((b) => b.addEventListener("click", () => {
     state.ctx = b.dataset.ctx;
@@ -251,58 +404,16 @@
     render();
   }));
 
-  // ---------- Bearbeiten-Dialog
+  // ---------- Abgleich zwischen Geräten (nicht während man etwas bearbeitet)
 
-  const dialog = document.getElementById("edit");
-  const form = document.getElementById("edit-form");
-  const f = form.elements; // form.title wäre das title-Attribut des Formulars
-
-  function openEdit(t) {
-    state.editing = t;
-    f.title.value = t.title;
-    f.area.value = t.area;
-    f.owner.replaceChildren(
-      el("option", { value: "alle" }, "alle"),
-      ...state.users.map((u) => el("option", { value: u.id }, u.name)));
-    f.owner.value = t.owner;
-    f.due.value = t.due || "";
-    f.repeat.value = t.repeat || "";
-    f.notes.value = t.notes || "";
-    document.getElementById("edit-error").textContent = "";
-    syncOwnerField();
-    dialog.showModal();
+  function busy() {
+    const a = document.activeElement;
+    return state.expanded != null || (a && a.closest && a.closest("#add-details"));
   }
-  function syncOwnerField() { f.owner.disabled = f.area.value !== "haushalt"; }
-  f.area.addEventListener("change", syncOwnerField);
-
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const body = {
-      title: f.title.value, area: f.area.value, due: f.due.value || null,
-      repeat: f.repeat.value || null, notes: f.notes.value,
-    };
-    if (f.area.value === "haushalt") body.owner = f.owner.value;
-    try {
-      await api("tasks/" + state.editing.id, { method: "PATCH", body });
-      dialog.close();
-      refresh();
-    } catch (e) { document.getElementById("edit-error").textContent = e.message; }
-  });
-  document.getElementById("edit-cancel").addEventListener("click", () => dialog.close());
-  document.getElementById("edit-delete").addEventListener("click", async () => {
-    if (!confirm("Aufgabe löschen?")) return;
-    try {
-      await api("tasks/" + state.editing.id, { method: "DELETE" });
-      dialog.close();
-      refresh();
-    } catch (e) { document.getElementById("edit-error").textContent = e.message; }
-  });
-
-  // ---------- Abgleich zwischen Geräten
-
-  setInterval(() => { if (!document.hidden && !dialog.open) refresh(); }, 30000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  setInterval(() => { if (!document.hidden && !busy()) refresh(); }, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy()) refresh(); });
 
   renderHeader();
+  addForm.restore();
   refresh();
 })();

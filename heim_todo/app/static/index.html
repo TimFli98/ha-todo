@@ -27,47 +27,16 @@
   <main id="lists" aria-live="polite"></main>
 
   <form id="add" class="add" autocomplete="off">
-    <label for="add-input" class="sr">Neue Aufgabe</label>
-    <input id="add-input" type="text" placeholder="Neue Aufgabe … #privat @jana morgen" enterkeyhint="done">
+    <div id="add-details" class="add-details" hidden></div>
+    <div class="add-line">
+      <label for="add-input" class="sr">Neue Aufgabe</label>
+      <input id="add-input" type="text" placeholder="Neue Aufgabe …" enterkeyhint="done">
+      <button type="button" id="add-toggle" class="add-toggle" aria-expanded="false" aria-controls="add-details">Details</button>
+      <button type="submit" class="add-go">Hinzufügen</button>
+    </div>
     <p id="add-preview" class="preview"></p>
   </form>
 </div>
-
-<dialog id="edit">
-  <form method="dialog" id="edit-form">
-    <h2>Aufgabe</h2>
-    <label>Titel <input name="title" required></label>
-    <div class="row">
-      <label>Bereich
-        <select name="area">
-          <option value="haushalt">Haushalt</option>
-          <option value="privat">Privat</option>
-          <option value="arbeit">Arbeit</option>
-        </select>
-      </label>
-      <label>Person <select name="owner"></select></label>
-    </div>
-    <div class="row">
-      <label>Fällig <input name="due" type="date"></label>
-      <label>Wiederholen
-        <select name="repeat">
-          <option value="">nie</option>
-          <option value="daily">täglich</option>
-          <option value="weekly">wöchentlich</option>
-          <option value="monthly">monatlich</option>
-        </select>
-      </label>
-    </div>
-    <label>Notiz <textarea name="notes" rows="3"></textarea></label>
-    <p id="edit-error" class="error" role="alert"></p>
-    <div class="actions">
-      <button type="button" id="edit-delete" class="danger">Löschen</button>
-      <span class="spacer"></span>
-      <button type="button" id="edit-cancel">Abbrechen</button>
-      <button type="submit" class="primary">Speichern</button>
-    </div>
-  </form>
-</dialog>
 
 <script src="app.js"></script>
 </body>
