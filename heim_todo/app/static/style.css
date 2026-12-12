@@ -64,7 +64,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .meta .late { color: var(--late); font-weight: 600; }
 .note { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
 .pull { flex: none; background: none; border: 1px solid var(--rule); border-radius: 6px; padding: 0 8px; min-height: 32px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.pull::before { content: "↑ "; }
+.pull.up::before { content: "↑ "; }
+.pull.down::before { content: "↓ "; }
 .pull:hover, .pull:focus-visible { color: var(--ink); border-color: var(--muted); }
 .who { flex: none; font-size: 12px; color: var(--muted); min-width: 24px; text-align: right; }
 
@@ -85,6 +86,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .actions button { min-height: 40px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--rule); background: var(--bg); cursor: pointer; }
 .actions .primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .actions .danger { color: var(--late); border-color: transparent; background: none; padding: 0 4px; }
+.status { font-size: 12px; color: var(--muted); margin-right: 4px; }
 .error { color: var(--late); font-size: 13px; margin: 8px 0 0; }
 .error:empty { display: none; }
 

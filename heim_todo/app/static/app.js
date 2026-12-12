@@ -14,6 +14,8 @@
     tasks: [],
     ctx: load("ctx") || "alles",
     expanded: null, // id der Aufgabe, die gerade aufgeklappt bearbeitet wird
+    flush: null,    // speichert ausstehende Änderungen der offenen Aufgabe
+    justSaved: null,
   };
 
   // ---------- kleine Hilfen
@@ -225,44 +227,96 @@
           el("span", { class: "title" }, t.title),
           el("span", { class: "meta" }, metaNodes),
           t.notes && !open ? el("span", { class: "note" }, t.notes.split("\n")[0]) : null),
-        !done && (!t.due || t.due > addDays(0)) && !open
-          ? el("button", { class: "pull", type: "button", "aria-label": "Auf heute holen", onclick: () => patch(t, { due: addDays(0) }) }, "Auf heute")
-          : null,
+        !done && !open ? moveButton(t) : null,
         el("span", { class: "who", title: t.area === "haushalt" ? userName(t.owner) : null }, t.area === "haushalt" ? initials(t.owner) : "")));
     if (open) li.append(editor(t));
     return li;
   }
 
+  function moveButton(t) {
+    // Heute fällige (und überfällige) Aufgaben: auf morgen schieben. Alles Spätere: auf heute holen.
+    const dueNow = t.due && t.due <= addDays(0);
+    return dueNow
+      ? el("button", { class: "pull down", type: "button", "aria-label": "Auf morgen schieben", onclick: () => patch(t, { due: addDays(1) }) }, "Morgen")
+      : el("button", { class: "pull up", type: "button", "aria-label": "Auf heute holen", onclick: () => patch(t, { due: addDays(0) }) }, "Heute");
+  }
+
+  // Aufgeklappte Aufgabe: jede Änderung wird sofort gespeichert (Text nach kurzer Pause)
   function editor(t) {
-    const title = el("input", { name: "title", value: t.title, required: true, "aria-label": "Titel" });
-    const fields = detailFields(t);
+    const title = el("input", { name: "title", value: t.title, required: true, "aria-label": "Titel", enterkeyhint: "done" });
     const error = el("p", { class: "error", role: "alert" });
+    const status = el("span", { class: "status", "aria-live": "polite" }, state.justSaved === t.id ? "Gespeichert" : "");
+    state.justSaved = null;
+    let timer = null;
+    let queue = Promise.resolve();
+
+    function save(rerender) {
+      clearTimeout(timer);
+      timer = null;
+      const body = { title: title.value.trim() || t.title, ...fields.read() };
+      status.textContent = "Speichert …";
+      queue = queue.then(async () => {
+        try {
+          const r = await api("tasks/" + t.id, { method: "PATCH", body });
+          const i = state.tasks.findIndex((x) => x.id === t.id);
+          if (i >= 0) state.tasks[i] = r.task;
+          Object.assign(t, r.task);
+          error.textContent = "";
+          if (rerender && state.expanded === t.id) {
+            state.justSaved = t.id;
+            render();
+          } else {
+            status.textContent = "Gespeichert";
+            const row = form.closest(".task");
+            if (row) row.querySelector(".line .title").textContent = r.task.title;
+          }
+        } catch (e) {
+          status.textContent = "";
+          error.textContent = "Nicht gespeichert: " + e.message;
+        }
+      });
+      return queue;
+    }
+    function saveSoon() {
+      status.textContent = "";
+      clearTimeout(timer);
+      timer = setTimeout(() => save(false), 700);
+    }
+
+    // Auswahlfelder und Datum: sofort speichern; Notiz: nach kurzer Tipp-Pause
+    const fields = detailFields(t, (field) => (field === "notes" ? saveSoon() : save(true)));
+    title.addEventListener("input", saveSoon);
+    title.addEventListener("blur", () => { if (timer) save(false); });
+    fields.node.querySelector("textarea").addEventListener("blur", () => { if (timer) save(false); });
+
+    state.flush = () => (timer ? save(false) : queue);
+
     const form = el("form", { class: "editor" },
       el("label", null, el("span", null, "Titel"), title),
       fields.node, error,
       el("div", { class: "actions" },
         el("button", { type: "button", class: "danger", onclick: () => remove(t, error) }, "Löschen"),
         el("span", { class: "spacer" }),
-        el("button", { type: "button", onclick: () => expand(null) }, "Abbrechen"),
-        el("button", { type: "submit", class: "primary" }, "Speichern")));
-    form.addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      try {
-        await api("tasks/" + t.id, { method: "PATCH", body: { title: title.value, ...fields.read() } });
-        state.expanded = null;
-        refresh();
-      } catch (e) { error.textContent = e.message; }
-    });
+        status,
+        el("button", { type: "button", class: "primary", onclick: () => expand(null) }, "Fertig")));
+    form.addEventListener("submit", (ev) => { ev.preventDefault(); expand(null); });
     form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") expand(null); });
     return form;
   }
 
-  function expand(id) {
+  async function expand(id) {
+    // Erst ausstehende Änderungen der offenen Aufgabe speichern
+    if (state.flush) {
+      const flush = state.flush;
+      state.flush = null;
+      await flush();
+    }
+    const closing = id == null && state.expanded != null;
     state.expanded = id;
-    render();
+    if (closing) await refresh(); else render();
     if (id != null) {
-      const input = document.querySelector(".task.open .editor input[name=title]");
-      if (input) input.closest(".task").scrollIntoView({ block: "nearest" });
+      const row = document.querySelector(".task.open");
+      if (row) row.scrollIntoView({ block: "nearest" });
     }
   }
 
@@ -396,6 +450,7 @@
     if (!confirm("Aufgabe löschen?")) return;
     try {
       await api("tasks/" + t.id, { method: "DELETE" });
+      state.flush = null;
       state.expanded = null;
       refresh();
     } catch (e) { error.textContent = e.message; }
