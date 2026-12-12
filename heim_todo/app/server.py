@@ -16,6 +16,7 @@ import mimetypes
 import os
 import re
 import sqlite3
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -25,6 +26,10 @@ PORT = int(os.environ.get("PORT", "8099"))
 INGRESS_IP = "172.30.32.2"
 # Nur für lokale Entwicklung: DEV_USER=tim:Tim setzt eine feste Person
 DEV_USER = os.environ.get("DEV_USER", "")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ha  # noqa: E402
+import reminders  # noqa: E402
+
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 AREAS = ("haushalt", "privat", "arbeit")
@@ -56,11 +61,19 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_by TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tasks_open ON tasks (done_at, due);
+CREATE TABLE IF NOT EXISTS reminder_settings (
+  user_id TEXT PRIMARY KEY,
+  data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reminder_log (
+  key TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
 """
 
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -68,11 +81,16 @@ def db():
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
     with db() as conn:
+        # WAL: Lesen und Schreiben aus mehreren Threads ohne gegenseitiges Blockieren
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
         # Migration 0.3: eigene Reihenfolge per Drag-and-drop
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(tasks)")}
         if "sort" not in cols:
             conn.execute("ALTER TABLE tasks ADD COLUMN sort REAL")
+        # Migration 0.4: Uhrzeit für Erinnerungen
+        if "remind_at" not in cols:
+            conn.execute("ALTER TABLE tasks ADD COLUMN remind_at TEXT")
 
 
 def now_iso():
@@ -164,6 +182,11 @@ def check_fields(conn, me, data, current=None):
         if rep is not None and rep not in REPEATS:
             raise ApiError(400, "Ungültige Wiederholung")
         out["repeat"] = rep
+    if "remind_at" in data:
+        value = data["remind_at"] or None
+        if value is not None and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(value)):
+            raise ApiError(400, "Ungültige Uhrzeit")
+        out["remind_at"] = value
     if "sort" in data:
         if data["sort"] is None:
             out["sort"] = None
@@ -184,11 +207,12 @@ def done_fields(conn, row, data, actor, fields):
         fields["done_at"], fields["done_by"] = now_iso(), actor
         if row["repeat"]:
             cur = conn.execute(
-                "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, sort, created_at, created_by) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks (title, notes, area, owner, due, repeat, source, sort, remind_at, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     row["title"], row["notes"], row["area"], row["owner"],
-                    next_due(row["due"], row["repeat"]), row["repeat"], row["source"], row["sort"], now_iso(), actor,
+                    next_due(row["due"], row["repeat"]), row["repeat"], row["source"], row["sort"],
+                    row["remind_at"], now_iso(), actor,
                 ),
             )
             created = cur.lastrowid
@@ -312,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         self.route("PATCH")
 
+    def do_PUT(self):
+        self.route("PUT")
+
     def do_DELETE(self):
         self.route("DELETE")
 
@@ -367,6 +394,10 @@ class Handler(BaseHTTPRequestHandler):
             ]
             return self.send_json(200, {"id": me, "name": user["display_name"], "users": users})
 
+        if path.startswith("/api/reminders"):
+            conn.commit()  # Schreibsperre freigeben, die Erinnerungen nutzen eine eigene Verbindung
+            return self.reminder_api(user, method, path)
+
         if method == "GET" and path == "/api/tasks":
             where, args = visible_sql(me)
             since = (today() - dt.timedelta(days=1)).isoformat()
@@ -380,11 +411,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/api/tasks":
             fields = check_fields(conn, me, self.read_json())
             cur = conn.execute(
-                "INSERT INTO tasks (title, notes, area, owner, due, repeat, sort, created_at, created_by) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tasks (title, notes, area, owner, due, repeat, sort, remind_at, created_at, created_by) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     fields["title"], fields.get("notes", ""), fields["area"], fields["owner"],
-                    fields.get("due"), fields.get("repeat"), fields.get("sort"), now_iso(), me,
+                    fields.get("due"), fields.get("repeat"), fields.get("sort"), fields.get("remind_at"), now_iso(), me,
                 ),
             )
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -402,6 +433,27 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("DELETE FROM tasks WHERE id = ?", (row["id"],))
                 return self.send_json(200, {"ok": True})
 
+        raise ApiError(404, "Unbekannter Pfad")
+
+    def reminder_api(self, user, method, path):
+        me = user["id"]
+        if method == "GET" and path == "/api/reminders":
+            out = {"available": ha.available(), "settings": REMINDERS.get_settings(me),
+                   "phones": [], "speakers": [], "error": None}
+            if ha.available():
+                try:
+                    found = ha.discover()
+                    out["phones"], out["speakers"] = found["phones"], found["speakers"]
+                    out["person"] = found["persons"].get(me)
+                except Exception as err:  # noqa: BLE001
+                    out["error"] = f"Home Assistant nicht erreichbar: {err}"
+            return self.send_json(200, out)
+        if method == "PUT" and path == "/api/reminders":
+            return self.send_json(200, {"settings": REMINDERS.put_settings(me, self.read_json())})
+        if method == "POST" and path == "/api/reminders/test":
+            if not ha.available():
+                raise ApiError(503, "Keine Verbindung zu Home Assistant")
+            return self.send_json(200, REMINDERS.send_test(me, user["display_name"]))
         raise ApiError(404, "Unbekannter Pfad")
 
     def update(self, conn, me, row, data):
@@ -545,8 +597,17 @@ class Handler(BaseHTTPRequestHandler):
         raise ApiError(404, "Unbekannter Pfad")
 
 
+REMINDERS = None
+
+
 def main():
+    global REMINDERS
     init_db()
+    REMINDERS = reminders.Reminders(db, done_fields, save_fields)
+    if ha.available():
+        REMINDERS.start()
+    else:
+        print("Hinweis: kein Zugriff auf Home Assistant, Erinnerungen sind aus", flush=True)
     if not API_TOKEN:
         print("Hinweis: kein api_token gesetzt, Hook-API ist deaktiviert", flush=True)
     httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

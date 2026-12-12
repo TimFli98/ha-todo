@@ -14,7 +14,12 @@
       <span id="weekday" class="weekday"></span>
       <h1 id="day"></h1>
     </div>
-    <span id="me" class="me" title="Angemeldet über Home Assistant"></span>
+    <div class="top-right">
+      <span id="me" class="me" title="Angemeldet über Home Assistant"></span>
+      <button type="button" id="open-reminders" class="icon-btn" aria-label="Erinnerungen einstellen" title="Erinnerungen">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      </button>
+    </div>
   </header>
 
   <nav class="ctx" aria-label="Bereich">
@@ -37,6 +42,17 @@
     <p id="add-preview" class="preview"></p>
   </form>
 </div>
+
+<dialog id="reminders" aria-labelledby="rem-title">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2 id="rem-title">Erinnerungen</h2>
+      <span id="rem-status" class="status" aria-live="polite"></span>
+      <button type="button" id="rem-close" class="primary-sm">Fertig</button>
+    </div>
+    <div id="rem-body"></div>
+  </div>
+</dialog>
 
 <script src="app.js"></script>
 </body>

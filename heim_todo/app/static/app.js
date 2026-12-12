@@ -106,8 +106,13 @@
       repeat = w.startsWith("tägl") || w === "jeden tag" ? "daily" : w.startsWith("wöch") || w === "jede woche" ? "weekly" : "monthly";
       return " ";
     });
+    let remind = null;
+    t = t.replace(/\s(?:um\s+([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s?uhr)?|([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s?uhr)(?=\s)/i, (_, h1, m1, h2, m2) => {
+      remind = String(h1 || h2).padStart(2, "0") + ":" + (m1 || m2 || "00");
+      return " ";
+    });
     if (area !== "haushalt") owner = state.me && state.me.id;
-    return { title: t.replace(/\s+/g, " ").trim(), area, owner, due: due || null, repeat: repeat || null, notes: "" };
+    return { title: t.replace(/\s+/g, " ").trim(), area, owner, due: due || null, repeat: repeat || null, remind_at: remind, notes: "" };
   }
 
   function describeDue(due) {
@@ -129,6 +134,7 @@
     const area = el("select", { name: "area" }, Object.entries(AREA).map(([k, v]) => el("option", { value: k }, v)));
     const owner = el("select", { name: "owner" }, ownerOptions);
     const due = el("input", { name: "due", type: "date" });
+    const remind = el("input", { name: "remind_at", type: "time" });
     const repeat = el("select", { name: "repeat" },
       el("option", { value: "" }, "nie"), Object.entries(REPEAT).map(([k, v]) => el("option", { value: k }, v)));
     const notes = el("textarea", { name: "notes", rows: "2", placeholder: "Notiz" });
@@ -148,6 +154,7 @@
     area.addEventListener("change", () => { sync(); changed("area"); });
     owner.addEventListener("change", () => changed("owner"));
     due.addEventListener("change", () => { sync(); changed("due"); });
+    remind.addEventListener("change", () => changed("remind_at"));
     repeat.addEventListener("change", () => changed("repeat"));
     notes.addEventListener("input", () => changed("notes"));
 
@@ -156,6 +163,7 @@
       if (want("area")) area.value = v.area;
       if (want("owner")) owner.value = v.owner || "alle";
       if (want("due")) due.value = v.due || "";
+      if (want("remind_at")) remind.value = v.remind_at || "";
       if (want("repeat")) repeat.value = v.repeat || "";
       if (want("notes")) notes.value = v.notes || "";
       sync();
@@ -165,6 +173,7 @@
         area: area.value,
         owner: area.value === "haushalt" ? owner.value : state.me && state.me.id,
         due: due.value || null,
+        remind_at: remind.value || null,
         repeat: repeat.value || null,
         notes: notes.value,
       };
@@ -174,8 +183,9 @@
     const label = (text, ctrl) => el("label", null, el("span", null, text), ctrl);
     const node = el("div", { class: "fields" },
       el("div", { class: "row" }, label("Bereich", area), label("Person", owner)),
-      el("div", { class: "row" }, label("Fällig", due), label("Wiederholen", repeat)),
+      el("div", { class: "row" }, label("Fällig", due), label("Erinnern um", remind)),
       chips,
+      el("div", { class: "row" }, label("Wiederholen", repeat), el("span", { class: "row-fill" })),
       label("Notiz", notes));
     return { node, set, read };
   }
@@ -243,7 +253,8 @@
   function taskRow(t) {
     const done = !!t.done_at;
     const late = !done && t.due && t.due < addDays(0);
-    const meta = [late ? el("span", { class: "late" }, "überfällig " + describeDue(t.due)) : describeDue(t.due), AREA[t.area]];
+    const when = describeDue(t.due) + (t.remind_at && t.due ? " um " + t.remind_at : "");
+    const meta = [late ? el("span", { class: "late" }, "überfällig " + describeDue(t.due)) : el("span", { class: t.remind_at && t.due ? "has-time" : null }, when), AREA[t.area]];
     if (t.repeat) meta.push(REPEAT[t.repeat]);
     if (t.source) meta.push(t.source);
     const metaNodes = meta.flatMap((m, i) => (i ? [" · ", m] : [m]));
@@ -398,7 +409,7 @@
       return;
     }
     toast.show("Gelöscht: " + t.title, async () => {
-      const copy = { title: t.title, notes: t.notes, area: t.area, owner: t.owner, due: t.due, repeat: t.repeat, sort: key(t) };
+      const copy = { title: t.title, notes: t.notes, area: t.area, owner: t.owner, due: t.due, repeat: t.repeat, remind_at: t.remind_at, sort: key(t) };
       try { await api("tasks", { method: "POST", body: copy }); } catch (e) { toast.show(e.message); }
       refresh();
     });
@@ -737,14 +748,14 @@
     function syncFromText() {
       if (!fields) return;
       const p = parse(input.value);
-      const auto = new Set(["area", "owner", "due", "repeat"].filter((k) => !manual.has(k)));
+      const auto = new Set(["area", "owner", "due", "remind_at", "repeat"].filter((k) => !manual.has(k)));
       fields.set(p, auto);
     }
     function showPreview() {
       const p = current();
       const parts = [AREA[p.area]];
       if (p.area === "haushalt") parts.push(userName(p.owner));
-      parts.push(describeDue(p.due));
+      parts.push(describeDue(p.due) + (p.remind_at ? " um " + p.remind_at : ""));
       if (p.repeat) parts.push(REPEAT[p.repeat]);
       preview.textContent = (input.value.trim() ? "→ " : "Landet in: ") + parts.join(" · ");
       preview.hidden = !panel.hidden && !input.value.trim();
@@ -791,6 +802,148 @@
     };
   })();
 
+  // ---------- Erinnerungen einstellen (pro Person)
+
+  const reminderSheet = (function () {
+    const dialog = document.getElementById("reminders");
+    const body = document.getElementById("rem-body");
+    const status = document.getElementById("rem-status");
+    let settings = null;
+    let saving = Promise.resolve();
+    let timer = null;
+
+    function persist() {
+      status.textContent = "Speichert …";
+      saving = saving.then(async () => {
+        try {
+          const r = await api("reminders", { method: "PUT", body: settings });
+          settings = r.settings;
+          status.textContent = "Gespeichert";
+        } catch (e) {
+          status.textContent = "Nicht gespeichert: " + e.message;
+        }
+      });
+    }
+    function persistSoon() { clearTimeout(timer); timer = setTimeout(persist, 400); }
+
+    const toggle = (text, get, set, hint) => {
+      const box = el("input", { type: "checkbox", class: "switch" });
+      box.checked = !!get();
+      box.addEventListener("change", () => { set(box.checked); persistSoon(); render(); });
+      return el("label", { class: "opt" }, el("span", { class: "opt-text" }, text, hint ? el("small", null, hint) : null), box);
+    };
+    const pick = (text, get, set) => {
+      const box = el("input", { type: "checkbox" });
+      box.checked = !!get();
+      box.addEventListener("change", () => { set(box.checked); persistSoon(); });
+      return el("label", { class: "pill" }, box, el("span", null, text));
+    };
+    const timeInput = (get, set) => {
+      const inp = el("input", { type: "time", value: get(), "aria-label": "Uhrzeit" });
+      inp.addEventListener("change", () => { if (inp.value) { set(inp.value); persistSoon(); } });
+      return inp;
+    };
+    function targetList(items, key, empty) {
+      if (!items.length) return el("p", { class: "hint" }, empty);
+      return el("div", { class: "targets" }, items.map((it) => {
+        const box = el("input", { type: "checkbox" });
+        box.checked = settings[key].includes(it.id);
+        box.addEventListener("change", () => {
+          settings[key] = box.checked ? [...settings[key], it.id] : settings[key].filter((x) => x !== it.id);
+          persistSoon();
+          render();
+        });
+        return el("label", { class: "target" }, box, el("span", null, it.name));
+      }));
+    }
+
+    let info = null;
+
+    function render() {
+      const hasPhone = settings.phones.length > 0, hasSpeaker = settings.speakers.length > 0;
+      const channels = (cfg) => el("div", { class: "pills" },
+        pick("Handy", () => cfg.phone, (v) => { cfg.phone = v; }),
+        pick("Alexa", () => cfg.speaker, (v) => { cfg.speaker = v; }));
+      const timed = (title, hint, cfg) => el("div", { class: "group" },
+        toggle(title, () => cfg.enabled, (v) => { cfg.enabled = v; }, hint),
+        cfg.enabled ? el("div", { class: "sub" }, timeInput(() => cfg.time, (v) => { cfg.time = v; }), channels(cfg)) : null);
+
+      const missing = !hasPhone && !hasSpeaker
+        ? el("p", { class: "hint warn" }, "Wähle oben mindestens ein Handy oder eine Alexa, sonst kommt nichts an.") : null;
+
+      body.replaceChildren(...[
+        info.error ? el("p", { class: "hint warn" }, info.error) : null,
+        el("h3", null, "Wohin"),
+        el("p", { class: "label" }, "Handy (Home-Assistant-App)"),
+        targetList(info.phones, "phones", "Kein Handy gefunden. Installiere die Home-Assistant-App und melde dich dort an."),
+        el("p", { class: "label" }, "Alexa und andere Lautsprecher"),
+        targetList(info.speakers, "speakers", "Kein Lautsprecher gefunden. Richte in Home Assistant die Integration „Alexa Devices“ ein."),
+        missing,
+
+        el("h3", null, "Wann"),
+        timed("Morgenübersicht", "Was heute fällig ist", settings.morning),
+        timed("Abendcheck", "Nur wenn noch etwas offen ist", settings.evening),
+        el("div", { class: "group" },
+          el("div", { class: "opt" }, el("span", { class: "opt-text" }, "Aufgaben mit Uhrzeit",
+            el("small", null, "Zur eingestellten Zeit, am Handy mit Erledigt, In 1 Stunde und Morgen"))),
+          el("div", { class: "sub" }, channels(settings.tasks))),
+
+        el("h3", null, "Alexa"),
+        el("div", { class: "group" },
+          toggle("Nur wenn ich zu Hause bin", () => settings.speaker_only_home, (v) => { settings.speaker_only_home = v; },
+            info.person ? null : "Für dein Konto ist keine Person in Home Assistant verknüpft, Ansagen kommen dann immer"),
+          toggle("Nur Haushaltsaufgaben vorlesen", () => settings.speaker_household_only, (v) => { settings.speaker_household_only = v; },
+            "Privates und Arbeit bleiben auf dem Handy")),
+        el("h3", null, "Übersicht"),
+        el("div", { class: "group" },
+          toggle("Arbeitsaufgaben einbeziehen", () => settings.work_in_summary, (v) => { settings.work_in_summary = v; })),
+
+        el("div", { class: "sheet-foot" },
+          el("button", { type: "button", class: "secondary", disabled: !hasPhone && !hasSpeaker, onclick: test }, "Test senden"),
+          el("span", { class: "hint" }, "Gilt nur für dich. Jana stellt ihre eigenen Erinnerungen ein.")),
+      ].filter(Boolean));
+    }
+
+    async function test(ev) {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      await saving;
+      try {
+        const r = await api("reminders/test", { method: "POST" });
+        status.textContent = r.errors.length ? "Fehler: " + r.errors[0] : r.sent + " Testnachricht" + (r.sent === 1 ? "" : "en") + " gesendet";
+      } catch (e) { status.textContent = e.message; }
+      btn.disabled = false;
+    }
+
+    async function open() {
+      status.textContent = "";
+      body.replaceChildren(el("p", { class: "hint" }, "Lade …"));
+      dialog.showModal();
+      try {
+        info = await api("reminders");
+      } catch (e) {
+        body.replaceChildren(el("p", { class: "hint warn" }, e.message));
+        return;
+      }
+      if (!info.available) {
+        body.replaceChildren(el("p", { class: "hint warn" },
+          "Erinnerungen brauchen Zugriff auf Home Assistant. Aktualisiere das Add-on auf 0.4.0 und starte es neu."));
+        return;
+      }
+      settings = info.settings;
+      render();
+    }
+
+    document.getElementById("open-reminders").addEventListener("click", open);
+    document.getElementById("rem-close").addEventListener("click", async () => {
+      if (timer) { clearTimeout(timer); timer = null; persist(); }
+      await saving;
+      dialog.close();
+    });
+    dialog.addEventListener("close", () => { if (timer) { clearTimeout(timer); timer = null; persist(); } });
+    return { open };
+  })();
+
   // ---------- Laden und Abgleich
 
   async function refresh() {
@@ -822,7 +975,7 @@
 
   function busy() {
     const a = document.activeElement;
-    return state.dragging || state.expanded != null || (a && a.closest && a.closest("#add-details"));
+    return state.dragging || state.expanded != null || document.getElementById("reminders").open || (a && a.closest && a.closest("#add-details"));
   }
   setInterval(() => { if (!document.hidden && !busy()) refresh(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !busy()) refresh(); });

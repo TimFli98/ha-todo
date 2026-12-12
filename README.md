@@ -1,4 +1,4 @@
-# Heim-To-do – Home-Assistant-Add-on und Integration (v0.3)
+# Heim-To-do – Home-Assistant-Add-on und Integration (v0.4)
 
 Gemeinsame To-do-Listen für Tim und Jana mit einer Heute-Ansicht als Startseite.
 Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (Ingress).
@@ -33,6 +33,31 @@ Läuft als Add-on mit eigener Oberfläche in der Home-Assistant-Seitenleiste (In
 | Taste `n` / `Esc` | Neue Aufgabe / Aufgeklappte schließen |
 
 Alles reagiert sofort, gespeichert wird im Hintergrund. Klappt das nicht, erscheint ein Hinweis und der alte Stand kommt zurück.
+
+## Erinnerungen aufs Handy und über Alexa
+
+Die Glocke oben rechts in der App öffnet die Einstellungen. Jede Person stellt ihre eigenen ein.
+
+| Erinnerung | Wann | Wohin |
+| --- | --- | --- |
+| Morgenübersicht | feste Uhrzeit, nur wenn etwas fällig ist | Handy und/oder Alexa |
+| Abendcheck | feste Uhrzeit, nur wenn noch etwas offen ist | Handy und/oder Alexa |
+| Aufgabe mit Uhrzeit | am Fälligkeitstag zur Uhrzeit („Erinnern um“) | Handy mit Knöpfen *Erledigt*, *In 1 Stunde*, *Morgen*; optional Alexa |
+
+- **Uhrzeit setzen:** in den Details der Aufgabe („Erinnern um“) oder beim Tippen: `Müll rausbringen um 18 Uhr`, `Arzt anrufen morgen um 9:30`.
+- **Haushaltsaufgaben für alle** erinnern jede Person, die Erinnerungen eingerichtet hat.
+- **Alexa** liest standardmäßig nur Haushaltsaufgaben vor und nur, wenn die Person laut Home Assistant zu Hause ist. Beides lässt sich abschalten.
+- Ein Tipp auf die Handy-Nachricht öffnet die App.
+- **Test senden** in den Einstellungen schickt sofort eine Probe an alle gewählten Ziele.
+
+Voraussetzungen:
+
+- **Handy:** Home-Assistant-App installiert und angemeldet (erscheint als `mobile_app_…`).
+- **Alexa:** Integration [Alexa Devices](https://www.home-assistant.io/integrations/alexa_devices) (eingebaut, Ziele „… Ankündigung“ mit Gong oder „… Sprechen“) oder *Alexa Media Player* aus HACS.
+- **„Nur wenn ich zu Hause bin“:** dein Home-Assistant-Konto ist mit einer Person verknüpft (Einstellungen → Personen).
+
+Das Add-on braucht dafür Zugriff auf die Home-Assistant-API (`homeassistant_api`), den es ab 0.4.0 anfordert.
+Verpasste Erinnerungen, etwa nach einem Neustart, werden bis zu 60 Minuten später nachgeholt, danach verworfen.
 
 ## Installation (lokales Add-on)
 

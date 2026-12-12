@@ -1,5 +1,5 @@
 name: Heim-To-do
-version: "0.3.0"
+version: "0.4.0"
 slug: heim_todo
 description: Gemeinsame To-do-Listen mit Heute-Ansicht für Arbeit, Privat und Haushalt
 url: https://github.com/TimFli98/ha-todo
@@ -9,6 +9,8 @@ arch:
 startup: application
 boot: auto
 init: false
+homeassistant_api: true
+hassio_api: true
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:checkbox-marked-circle-outline
