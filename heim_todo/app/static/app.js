@@ -225,6 +225,9 @@
           el("span", { class: "title" }, t.title),
           el("span", { class: "meta" }, metaNodes),
           t.notes && !open ? el("span", { class: "note" }, t.notes.split("\n")[0]) : null),
+        !done && (!t.due || t.due > addDays(0)) && !open
+          ? el("button", { class: "pull", type: "button", "aria-label": "Auf heute holen", onclick: () => patch(t, { due: addDays(0) }) }, "Auf heute")
+          : null,
         el("span", { class: "who", title: t.area === "haushalt" ? userName(t.owner) : null }, t.area === "haushalt" ? initials(t.owner) : "")));
     if (open) li.append(editor(t));
     return li;
